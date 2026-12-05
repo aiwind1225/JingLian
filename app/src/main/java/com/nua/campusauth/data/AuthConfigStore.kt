@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.nua.campusauth.data.model.AuthConfig
+import com.nua.campusauth.data.profile.SchoolProfiles
 
 /**
  * 配置存储层：使用 EncryptedSharedPreferences 加密落盘，
@@ -27,22 +28,32 @@ class AuthConfigStore(context: Context) {
         )
     }
 
-    fun load(): AuthConfig = AuthConfig(
-        account = prefs.getString(KEY_ACCOUNT, "") ?: "",
-        carrier = prefs.getString(KEY_CARRIER, "njxy") ?: "njxy",
-        password = prefs.getString(KEY_PASSWORD, "") ?: "",
-        gatewayHost = prefs.getString(KEY_GATEWAY_HOST, "10.255.255.2") ?: "10.255.255.2",
-        gatewayPort = prefs.getString(KEY_GATEWAY_PORT, "801") ?: "801",
-        loginPath = prefs.getString(KEY_LOGIN_PATH, "/eportal/portal/login") ?: "/eportal/portal/login",
-        referer = prefs.getString(KEY_REFERER, "http://10.255.255.2/") ?: "http://10.255.255.2/",
-        callback = prefs.getString(KEY_CALLBACK, "dr1003") ?: "dr1003",
-        accountPrefix = prefs.getString(KEY_ACCOUNT_PREFIX, ",1,") ?: ",1,",
-    )
+    fun load(): AuthConfig {
+        val def = SchoolProfiles.default
+        // 向下兼容：旧版保存过 "njxy"（不带 @）或未保存过时，均迁移规范为 "@njxy"；
+        // 若用户明确保存过空串 ""（无后缀），则保留 ""。
+        val rawCarrier = prefs.getString(KEY_CARRIER, "@njxy") ?: "@njxy"
+        return AuthConfig(
+            account = prefs.getString(KEY_ACCOUNT, "") ?: "",
+            carrier = SchoolProfiles.normalizeSuffix(rawCarrier),
+            password = prefs.getString(KEY_PASSWORD, "") ?: "",
+            gatewayHost = prefs.getString(KEY_GATEWAY_HOST, def.gatewayHost) ?: def.gatewayHost,
+            gatewayPort = prefs.getString(KEY_GATEWAY_PORT, def.gatewayPort) ?: def.gatewayPort,
+            loginPath = prefs.getString(KEY_LOGIN_PATH, def.loginPath) ?: def.loginPath,
+            referer = prefs.getString(KEY_REFERER, def.referer) ?: def.referer,
+            callback = prefs.getString(KEY_CALLBACK, def.callback) ?: def.callback,
+            accountPrefix = prefs.getString(KEY_ACCOUNT_PREFIX, def.accountPrefix) ?: def.accountPrefix,
+            wlanAcName = prefs.getString(KEY_WLAN_AC_NAME, def.wlanAcName) ?: def.wlanAcName,
+            jsVersion = prefs.getString(KEY_JS_VERSION, def.jsVersion) ?: def.jsVersion,
+            terminalType = prefs.getString(KEY_TERMINAL_TYPE, def.terminalType) ?: def.terminalType,
+            schoolId = prefs.getString(KEY_SCHOOL_ID, def.schoolId) ?: def.schoolId,
+        )
+    }
 
     fun save(config: AuthConfig) {
         prefs.edit()
             .putString(KEY_ACCOUNT, config.account)
-            .putString(KEY_CARRIER, config.carrier)
+            .putString(KEY_CARRIER, config.normalizedSuffix)
             .putString(KEY_PASSWORD, config.password)
             .putString(KEY_GATEWAY_HOST, config.gatewayHost)
             .putString(KEY_GATEWAY_PORT, config.gatewayPort)
@@ -50,6 +61,10 @@ class AuthConfigStore(context: Context) {
             .putString(KEY_REFERER, config.referer)
             .putString(KEY_CALLBACK, config.callback)
             .putString(KEY_ACCOUNT_PREFIX, config.accountPrefix)
+            .putString(KEY_WLAN_AC_NAME, config.wlanAcName)
+            .putString(KEY_JS_VERSION, config.jsVersion)
+            .putString(KEY_TERMINAL_TYPE, config.terminalType)
+            .putString(KEY_SCHOOL_ID, config.schoolId)
             .apply()
     }
 
@@ -63,5 +78,9 @@ class AuthConfigStore(context: Context) {
         private const val KEY_REFERER = "referer"
         private const val KEY_CALLBACK = "callback"
         private const val KEY_ACCOUNT_PREFIX = "account_prefix"
+        private const val KEY_WLAN_AC_NAME = "wlan_ac_name"
+        private const val KEY_JS_VERSION = "js_version"
+        private const val KEY_TERMINAL_TYPE = "terminal_type"
+        private const val KEY_SCHOOL_ID = "school_id"
     }
 }

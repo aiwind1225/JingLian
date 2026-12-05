@@ -191,17 +191,22 @@ object ShizukuHelper {
         // 优先用 cmd wifi status（输出 "Wifi is connected to \"SSID\""，唯一且准确），
         // 避免 dumpsys wifi 里扫描列表/已保存网络的多条 SSID 误匹配。
         val status = exec("cmd wifi status") ?: return null
-        val m1 = Regex("""Wifi is connected to\s*"?([^"\s]+)"?""").find(status)
-        if (m1 != null) {
-            val ssid = m1.groupValues[1]
-            if (ssid.isNotBlank() && ssid != "<unknown") return ssid
+        val mQuoted = Regex("""Wifi is connected to\s*"([^"]+)"""").find(status)
+        if (mQuoted != null) {
+            val ssid = mQuoted.groupValues[1].trim()
+            if (ssid.isNotBlank() && !ssid.startsWith("<unknown", ignoreCase = true)) return ssid
+        }
+        val mPlain = Regex("""Wifi is connected to\s*(\S+)""").find(status)
+        if (mPlain != null) {
+            val ssid = mPlain.groupValues[1].trim().removeSurrounding("\"")
+            if (ssid.isNotBlank() && !ssid.startsWith("<unknown", ignoreCase = true)) return ssid
         }
         // 兜底：dumpsys wifi 的 mWifiInfo 当前网络
         val out = exec("dumpsys wifi | grep -i \"mWifiInfo\"") ?: return null
-        val regex = Regex("""SSID:\s*"?([^"\s]+)"?""")
+        val regex = Regex("""SSID:\s*"?([^",\r\n]+)"?""")
         val match = regex.find(out) ?: return null
-        val ssid = match.groupValues[1]
-        return if (ssid.isBlank() || ssid == "<unknown") null else ssid
+        val ssid = match.groupValues[1].trim().removeSurrounding("\"")
+        return if (ssid.isBlank() || ssid.startsWith("<unknown", ignoreCase = true)) null else ssid
     }
 
     /** 连接指定 SSID（开放网络），解决系统不自动回连问题 */

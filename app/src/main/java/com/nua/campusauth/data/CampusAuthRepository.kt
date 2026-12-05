@@ -3,6 +3,8 @@ package com.nua.campusauth.data
 import android.content.Context
 import com.nua.campusauth.data.model.AuthConfig
 import com.nua.campusauth.data.model.AuthResult
+import com.nua.campusauth.data.profile.SchoolProfile
+import com.nua.campusauth.data.profile.SchoolProfiles
 import com.nua.campusauth.network.DrComClient
 import com.nua.campusauth.network.NetworkBinder
 import kotlinx.coroutines.Dispatchers
@@ -16,10 +18,13 @@ import java.util.concurrent.TimeUnit
 /**
  * 核心认证引擎。
  * - 强制把认证请求绑定在 Wi-Fi 网卡上（socketFactory），无需关闭移动数据。
- * - 动态提取本机 IPv4（LinkProperties 主路径 + a79.htm 兜底）。
- * - JSONP 解析 + 凭证错误熔断（防 LDAP 锁号）+ 网络异常延迟重试。
+ * - 动态提取本机 IPv4（LinkProperties 主路径 + 网关探测页兜底）。
+ * - 所有参数与成功/熔断判定规则统一从 [SchoolProfile] 读取。
  */
-class CampusAuthRepository(private val context: Context) {
+class CampusAuthRepository(
+    private val context: Context,
+    private val profile: SchoolProfile = SchoolProfiles.default,
+) {
 
     /** 日志回调：(动作, 详情) */
     fun interface LogCallback {
@@ -42,8 +47,7 @@ class CampusAuthRepository(private val context: Context) {
             }
 
             // 用该 Network 的 socketFactory 构建 OkHttp，绕过系统默认路由（5G 抢占）
-            // 超时收紧到 2 秒：抢占系统 captive portal 检测的场景下，8 秒超时会让
-            // 首轮尝试拖到系统早已弹窗；失败交给快速重试即可。
+            // 超时收紧到 2 秒：抢占系统 captive portal 检测的场景下，快速重试兜底。
             val client = OkHttpClient.Builder()
                 .socketFactory(wifiNetwork.socketFactory)
                 .connectTimeout(2, TimeUnit.SECONDS)
@@ -63,16 +67,11 @@ class CampusAuthRepository(private val context: Context) {
                 return@withContext AuthResult(false, "无法获取本机 IPv4")
             }
 
-            // 3. 立即发送认证，不做固定等待。
-            //    系统的 captive portal 检测在 DHCP 完成后几百毫秒内就会完成并弹出浏览器，
-            //    原来这里固定 delay(1500) 等于把先手让给系统。
-            //    改为「立即尝试 + 快速重试」，网关尚未就绪的情况交给重试兜底。
-
-            // 4. 拼接 URL（密码已做 URL 编码，保留 ! 等字符）
-            val url = config.buildLoginUrl(localIp)
+            // 3. 通过 HttpUrl.Builder 严格 URL 编码拼装全部 Query 参数
+            val url = DrComClient.buildLoginHttpUrl(config, localIp, profile)
             log.onLog("发送认证", "目标网关：${config.gatewayBase}")
 
-            // 5. 快速重试：凭证错误立即熔断，仅网络异常才重试
+            // 4. 快速重试：凭证错误立即熔断，仅网络异常才重试
             //    退避序列 0 / 150 / 300 / 600 / 1000 ms，最坏情况 2 秒内打满 5 次
             val retryDelays = longArrayOf(0L, 150L, 300L, 600L, 1000L)
             var lastNetworkError: String? = null
@@ -84,7 +83,7 @@ class CampusAuthRepository(private val context: Context) {
                 try {
                     val request = Request.Builder()
                         .url(url)
-                        .header("Referer", config.referer)
+                        .header("Referer", config.referer.ifBlank { profile.referer })
                         .get()
                         .build()
                     val response = client.newCall(request).execute()
@@ -92,7 +91,7 @@ class CampusAuthRepository(private val context: Context) {
                     response.close()
 
                     log.onLog("网关响应", body.take(200))
-                    val result = DrComClient.parseJsonp(body)
+                    val result = DrComClient.parseJsonp(body, profile)
 
                     when {
                         result.credentialError -> {
@@ -120,7 +119,7 @@ class CampusAuthRepository(private val context: Context) {
         }
 
     /**
-     * 兜底：从网关 a79.htm 页面提取 v46ip='10.x.x.x'。
+     * 兜底：从网关探测页（默认 /a79.htm）提取 v46ip='10.x.x.x'。
      * 未认证时该请求会被 302 到 a79.htm，HTML 源码里含本机 IP。
      */
     private fun fetchIpFromGateway(
@@ -129,10 +128,11 @@ class CampusAuthRepository(private val context: Context) {
         log: LogCallback,
     ): String? {
         return try {
-            val probeUrl = "http://${config.gatewayHost}/a79.htm"
+            val path = profile.probePath.let { if (it.startsWith("/")) it else "/$it" }
+            val probeUrl = "http://${config.gatewayHost}$path"
             val request = Request.Builder()
                 .url(probeUrl)
-                .header("Referer", config.referer)
+                .header("Referer", config.referer.ifBlank { profile.referer })
                 .get()
                 .build()
             val response = client.newCall(request).execute()

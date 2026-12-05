@@ -63,6 +63,21 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_IGNORED_UPDATE_VERSION, version).apply()
     }
 
+    fun getLastUpdateCheckAppVersion(): String =
+        prefs.getString(KEY_LAST_UPDATE_CHECK_APP_VERSION, "") ?: ""
+
+    fun setLastUpdateCheckAppVersion(version: String) {
+        prefs.edit().putString(KEY_LAST_UPDATE_CHECK_APP_VERSION, version).apply()
+    }
+
+    /** 记录开启 VPN 断网前当前连接的 Wi-Fi SSID，供关闭 VPN 后动态回连 */
+    fun getLastConnectedSsid(): String =
+        prefs.getString(KEY_LAST_CONNECTED_SSID, "") ?: ""
+
+    fun setLastConnectedSsid(ssid: String) {
+        prefs.edit().putString(KEY_LAST_CONNECTED_SSID, ssid).apply()
+    }
+
     companion object {
         private const val KEY_AUTO_AUTH = "auto_auth"
         private const val KEY_VPN_DISCONNECT = "vpn_disconnect"
@@ -77,5 +92,7 @@ class SettingsStore(context: Context) {
         private const val KEY_AUTO_CHECK_UPDATE = "auto_check_update"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
         private const val KEY_IGNORED_UPDATE_VERSION = "ignored_update_version"
+        private const val KEY_LAST_UPDATE_CHECK_APP_VERSION = "last_update_check_app_version"
+        private const val KEY_LAST_CONNECTED_SSID = "last_connected_ssid"
     }
 }

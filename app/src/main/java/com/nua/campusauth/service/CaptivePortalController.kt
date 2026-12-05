@@ -1,6 +1,8 @@
 package com.nua.campusauth.service
 
 import android.content.Context
+import com.nua.campusauth.CampusAuthApp
+import com.nua.campusauth.data.profile.SchoolProfiles
 import com.nua.campusauth.shizuku.ShizukuHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -156,11 +158,11 @@ object CaptivePortalController {
             return
         }
 
-        val campusSsid = loadCampusSsid(context)
-        if (campusSsid.isBlank()) return
+        val campusSsids = loadCampusSsids(context)
+        if (campusSsids.isEmpty()) return
 
         val currentSsid = ShizukuHelper.getCurrentSsid()
-        val isCampus = currentSsid != null && currentSsid == campusSsid
+        val isCampus = currentSsid != null && campusSsids.any { it.equals(currentSsid, ignoreCase = true) }
 
         if (isCampus) {
             cancelRestore()
@@ -168,7 +170,7 @@ object CaptivePortalController {
                 val ok = ShizukuHelper.setCaptivePortalMode(0)
                 MonitorState.addLog(
                     "屏蔽弹窗",
-                    if (ok) "已连接校园网 $campusSsid，保持屏蔽" else "屏蔽失败",
+                    if (ok) "已连接校园网 $currentSsid，保持屏蔽" else "屏蔽失败",
                 )
             }
         } else if (ShizukuHelper.getCaptivePortalMode() == 0) {
@@ -192,28 +194,38 @@ object CaptivePortalController {
             logUnsupportedOnce()
             return
         }
-        val campusSsid = loadCampusSsid(context)
-        if (campusSsid.isBlank()) {
+        val campusSsids = loadCampusSsids(context)
+        if (campusSsids.isEmpty()) {
             MonitorState.addLog("屏蔽弹窗", "$prefix（未配置校园网 SSID）")
             return
         }
         val currentSsid = ShizukuHelper.getCurrentSsid()
-        val isCampus = currentSsid != null && currentSsid == campusSsid
+        val isCampus = currentSsid != null && campusSsids.any { it.equals(currentSsid, ignoreCase = true) }
 
         if (isCampus) {
             val ok = ShizukuHelper.setCaptivePortalMode(0)
             MonitorState.addLog(
                 "屏蔽弹窗",
-                if (ok) "$prefix，已连接校园网，立即屏蔽系统认证弹窗" else "屏蔽失败",
+                if (ok) "$prefix，已连接校园网 $currentSsid，立即屏蔽系统认证弹窗" else "屏蔽失败",
             )
         } else {
             MonitorState.addLog("屏蔽弹窗", "$prefix（当前未连校园网，连上后自动屏蔽）")
         }
     }
 
-    private fun loadCampusSsid(context: Context): String {
-        val store = (context.applicationContext as com.nua.campusauth.CampusAuthApp).settingsStore
-        return store.load().campusSsid
+    /** 汇总候选校园网 SSID（当前记忆 SSID + 用户设置 SSID + 当前运营商默认 SSID + 预设各运营商 SSID） */
+    private fun loadCampusSsids(context: Context): List<String> {
+        val app = context.applicationContext as CampusAuthApp
+        val settings = app.settingsStore.load()
+        val config = app.configStore.load()
+        val lastSsid = app.settingsStore.getLastConnectedSsid()
+        val carrierDefault = SchoolProfiles.default.defaultSsidForCarrier(config.carrier)
+        return buildList {
+            if (lastSsid.isNotBlank()) add(lastSsid)
+            if (settings.campusSsid.isNotBlank()) add(settings.campusSsid)
+            if (carrierDefault.isNotBlank()) add(carrierDefault)
+            addAll(SchoolProfiles.default.presetSsids)
+        }.distinct()
     }
 
     /** 手动恢复系统默认弹窗（兜底按钮 / 卸载前还原） */
@@ -247,29 +259,39 @@ object CaptivePortalController {
     fun applyVivoPortalBlock(context: Context) {
         if (!ShizukuHelper.isVivoDevice()) return
         if (!ShizukuHelper.hasPermission()) return
-        val ssid = loadCampusSsid(context)
-        if (ssid.isBlank()) return
-        val netId = ShizukuHelper.findNetworkId(ssid) ?: return
-        if (ShizukuHelper.getAutoLoginVariable(netId) == 0) return
-        val ok = ShizukuHelper.setAutoLoginVariable(netId, 0)
-        MonitorState.addLog(
-            "屏蔽弹窗",
-            if (ok) "已阻止系统自动拉起认证页（vivo 私有开关，网络 $netId）" else "阻止系统认证弹窗失败",
-        )
+        val candidates = loadCampusSsids(context)
+        if (candidates.isEmpty()) return
+
+        val currentSsid = ShizukuHelper.getCurrentSsid()
+        val targetSsids = if (currentSsid != null && candidates.any { it.equals(currentSsid, ignoreCase = true) }) {
+            listOf(currentSsid)
+        } else {
+            candidates
+        }
+
+        for (ssid in targetSsids) {
+            val netId = ShizukuHelper.findNetworkId(ssid) ?: continue
+            if (ShizukuHelper.getAutoLoginVariable(netId) == 0) continue
+            val ok = ShizukuHelper.setAutoLoginVariable(netId, 0)
+            MonitorState.addLog(
+                "屏蔽弹窗",
+                if (ok) "已阻止系统自动拉起认证页（vivo 私有开关，$ssid / 网络 $netId）" else "阻止系统认证弹窗失败",
+            )
+        }
     }
 
     /** vivo 专用：把校园网的 vivoAutoLogin 还原为默认 2（卸载前还原用） */
     fun restoreVivoPortalBlock(context: Context) {
         if (!ShizukuHelper.isVivoDevice()) return
         if (!ShizukuHelper.hasPermission()) return
-        val ssid = loadCampusSsid(context)
-        if (ssid.isBlank()) return
-        val netId = ShizukuHelper.findNetworkId(ssid) ?: return
-        if (ShizukuHelper.getAutoLoginVariable(netId) != 0) return
-        val ok = ShizukuHelper.setAutoLoginVariable(netId, 2)
-        MonitorState.addLog(
-            "还原系统设置",
-            if (ok) "已恢复系统认证弹窗（vivo 私有开关，网络 $netId）" else "恢复系统认证弹窗失败",
-        )
+        for (ssid in loadCampusSsids(context)) {
+            val netId = ShizukuHelper.findNetworkId(ssid) ?: continue
+            if (ShizukuHelper.getAutoLoginVariable(netId) != 0) continue
+            val ok = ShizukuHelper.setAutoLoginVariable(netId, 2)
+            MonitorState.addLog(
+                "还原系统设置",
+                if (ok) "已恢复系统认证弹窗（vivo 私有开关，$ssid / 网络 $netId）" else "恢复系统认证弹窗失败",
+            )
+        }
     }
 }

@@ -1,12 +1,17 @@
 package com.nua.campusauth.ui.screen.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -21,17 +26,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nua.campusauth.data.profile.IspOption
+import com.nua.campusauth.data.profile.SchoolProfiles
 import com.nua.campusauth.ui.theme.CampusColors
 import com.nua.campusauth.ui.theme.CampusTheme
 
 /**
  * 账号配置区（去卡片化）：
- * 已配置时折叠为单行摘要（学号 + 右侧「修改」），点修改展开填写。
- * 高级网关与多校配置收进二级设置页（由 HomeScreen 的设置图标进入）。
+ * - 已配置时折叠为单行摘要（学号 · @后缀，无后缀时仅显示学号 + 右侧「修改」）。
+ * - 编辑态支持选择运营商预设（中国电信 / 中国移动 / 中国联通 / 校园网无后缀）与折叠的自定义后缀。
  */
 @Composable
 fun ConfigCard(
@@ -46,9 +55,13 @@ fun ConfigCard(
     forceExpand: Boolean = false,
 ) {
     val colors = CampusTheme.colors
+    val profile = SchoolProfiles.default
     // 不把 forceExpand 作为 remember 的 key，避免输入首字符时 forceExpand 从 true 变 false 导致编辑区自动收起
     var editing by remember { mutableStateOf(account.isBlank() || forceExpand) }
     var passwordVisible by remember { mutableStateOf(false) }
+
+    val matchedPreset = profile.matchIspByCarrier(carrier)
+    var customExpanded by remember { mutableStateOf(matchedPreset == null) }
 
     LaunchedEffect(forceExpand) {
         if (forceExpand) editing = true
@@ -56,6 +69,8 @@ fun ConfigCard(
 
     if (!editing && account.isNotBlank()) {
         // 折叠单行摘要：认证账号 + 大字内容 + 右侧「修改」
+        val suffix = SchoolProfiles.normalizeSuffix(carrier)
+        val displayAccount = if (suffix.isNotEmpty()) "$account · $suffix" else account
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -70,7 +85,7 @@ fun ConfigCard(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (carrier.isNotBlank()) "$account · @$carrier" else account,
+                    text = displayAccount,
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.onBackground,
                 )
@@ -79,7 +94,10 @@ fun ConfigCard(
                 text = "修改",
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.onBackground,
-                modifier = Modifier.clickable { editing = true },
+                modifier = Modifier.clickable {
+                    customExpanded = profile.matchIspByCarrier(carrier) == null
+                    editing = true
+                },
             )
         }
     } else {
@@ -102,16 +120,84 @@ fun ConfigCard(
                 colors = outlineFieldColors(colors),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            OutlinedTextField(
-                value = carrier,
-                onValueChange = onCarrierChange,
-                label = { Text("运营商后缀（留空不启用）") },
-                singleLine = true,
-                colors = outlineFieldColors(colors),
-                modifier = Modifier.fillMaxWidth(),
+            // 运营商选择（极简黑白 2x2 单选 + 可折叠自定义后缀）
+            Text(
+                text = "运营商",
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.secondary,
             )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val options = profile.ispOptions
+            options.chunked(2).forEachIndexed { rowIdx, rowItems ->
+                if (rowIdx > 0) Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    rowItems.forEach { option ->
+                        val selected = !customExpanded && matchedPreset?.id == option.id
+                        IspOptionChip(
+                            option = option,
+                            selected = selected,
+                            onClick = {
+                                customExpanded = false
+                                onCarrierChange(option.suffix)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (rowItems.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // 可选折叠项：自定义后缀
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .border(
+                        width = 1.dp,
+                        color = if (customExpanded) colors.onBackground else colors.divider,
+                        shape = RoundedCornerShape(6.dp),
+                    )
+                    .background(if (customExpanded) colors.onBackground else colors.background)
+                    .clickable { customExpanded = !customExpanded }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    text = "自定义后缀",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (customExpanded) colors.background else colors.secondary,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (customExpanded) "收起" else "展开",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                    color = if (customExpanded) colors.background else colors.muted,
+                )
+            }
+
+            if (customExpanded) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = carrier,
+                    onValueChange = onCarrierChange,
+                    label = { Text("自定义后缀（如 @ctcc，留空则无后缀）") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    colors = outlineFieldColors(colors),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             OutlinedTextField(
@@ -152,6 +238,44 @@ fun ConfigCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun IspOptionChip(
+    option: IspOption,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = CampusTheme.colors
+    val suffixText = option.suffix.ifEmpty { "无后缀" }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .border(
+                width = 1.dp,
+                color = if (selected) colors.onBackground else colors.divider,
+                shape = RoundedCornerShape(6.dp),
+            )
+            .background(if (selected) colors.onBackground else colors.background)
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 9.dp),
+    ) {
+        Text(
+            text = option.displayName,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (selected) colors.background else colors.onBackground,
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = suffixText,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+            color = if (selected) colors.background else colors.muted,
+            maxLines = 1,
+        )
     }
 }
 

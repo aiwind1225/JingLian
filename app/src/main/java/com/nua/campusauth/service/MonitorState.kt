@@ -21,6 +21,10 @@ object MonitorState {
     private val _localIp = MutableStateFlow<String?>(null)
     val localIp: StateFlow<String?> = _localIp.asStateFlow()
 
+    /** 当前已连接的真实 Wi-Fi SSID（无定位权限无法获取时为 null） */
+    private val _connectedSsid = MutableStateFlow<String?>(null)
+    val connectedSsid: StateFlow<String?> = _connectedSsid.asStateFlow()
+
     /** 服务是否正在运行 */
     private val _serviceRunning = MutableStateFlow(false)
     val serviceRunning: StateFlow<Boolean> = _serviceRunning.asStateFlow()
@@ -32,6 +36,8 @@ object MonitorState {
     fun setStatus(text: String) { _status.value = text }
 
     fun setLocalIp(ip: String?) { _localIp.value = ip }
+
+    fun setConnectedSsid(ssid: String?) { _connectedSsid.value = ssid }
 
     fun setServiceRunning(running: Boolean) { _serviceRunning.value = running }
 

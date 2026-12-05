@@ -64,6 +64,7 @@ fun SettingsSheet(
     referer: String,
     callback: String,
     accountPrefix: String,
+    wlanAcName: String,
     onCampusSsidChange: (String) -> Unit,
     onGatewayHostChange: (String) -> Unit,
     onGatewayPortChange: (String) -> Unit,
@@ -71,6 +72,7 @@ fun SettingsSheet(
     onRefererChange: (String) -> Unit,
     onCallbackChange: (String) -> Unit,
     onAccountPrefixChange: (String) -> Unit,
+    onWlanAcNameChange: (String) -> Unit,
     onSaveConfig: () -> Unit,
     onExportJson: () -> String,
     onImportJson: (String) -> Boolean,
@@ -185,6 +187,7 @@ fun SettingsSheet(
             ConfigField("登录接口路径", loginPath, onLoginPathChange, fieldColors)
             ConfigField("账号前缀", accountPrefix, onAccountPrefixChange, fieldColors)
             ConfigField("JSONP 回调名", callback, onCallbackChange, fieldColors)
+            ConfigField("AC 设备名（wlan_ac_name）", wlanAcName, onWlanAcNameChange, fieldColors)
             ConfigField("Referer", referer, onRefererChange, fieldColors)
             Spacer(modifier = Modifier.height(8.dp))
             TextButton(onClick = onSaveConfig) {
@@ -291,7 +294,7 @@ fun SettingsSheet(
             )
             SwitchRow(
                 title = "自动检查更新",
-                desc = "开启后每日启动时静默检测一次新版本并弹窗提醒",
+                desc = "开启后启动时静默检测新版本并弹窗推送",
                 checked = autoCheckUpdate,
                 onCheckedChange = onAutoCheckUpdateChange,
             )

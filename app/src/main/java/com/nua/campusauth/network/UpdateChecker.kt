@@ -2,11 +2,13 @@ package com.nua.campusauth.network
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.nua.campusauth.AppMeta
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -15,6 +17,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
@@ -51,19 +54,30 @@ sealed interface InstallLaunchResult {
 }
 
 /**
- * 版本更新检查、应用内 APK 下载与系统安装器拉起工具。
- * 默认读取 GitHub Releases 最新版本；自动检查每日最多触发一次，手动检查不受限制。
+ * 版本更新检查、国内多路加速 APK 下载、签名一致性校验与系统安装器拉起工具。
  */
 object UpdateChecker {
 
+    private val apiMirrors = listOf(
+        "https://gh-proxy.com/",
+        "", // 直连 GitHub API 兜底
+    )
+
+    private val downloadMirrors = listOf(
+        "https://gh-proxy.com/",
+        "https://ghfast.top/",
+        "https://hk.gh-proxy.com/",
+        "", // 直连 GitHub 兜底
+    )
+
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
         .build()
 
     private val downloadClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -75,74 +89,89 @@ object UpdateChecker {
         }
 
         val current = AppMeta.versionName(context)
-        try {
-            val request = Request.Builder()
-                .url(apiUrl)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "JingLian-Android/$current")
-                .get()
-                .build()
+        var lastError: String? = null
 
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val msg = if (response.code == 404) {
-                        "暂未找到已发布的 Release（HTTP 404）"
-                    } else {
-                        "服务器返回异常（HTTP ${response.code}）"
+        for (prefix in apiMirrors) {
+            coroutineContext.ensureActive()
+            val targetUrl = "$prefix$apiUrl"
+            try {
+                val request = Request.Builder()
+                    .url(targetUrl)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "JingLian-Android/$current")
+                    .get()
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        lastError = if (response.code == 404) {
+                            "暂未找到已发布的 Release（HTTP 404）"
+                        } else {
+                            "服务器返回异常（HTTP ${response.code}）"
+                        }
+                        return@use
                     }
-                    return@withContext UpdateCheckState.Error(msg)
-                }
 
-                val body = response.body?.string().orEmpty()
-                if (body.isBlank()) {
-                    return@withContext UpdateCheckState.Error("更新信息为空")
-                }
+                    val body = response.body?.string().orEmpty()
+                    if (body.isBlank()) {
+                        lastError = "更新信息为空"
+                        return@use
+                    }
 
-                val json = JSONObject(body)
-                val rawTag = json.optString("tag_name", "").trim()
-                val latest = rawTag.removePrefix("v").removePrefix("V").trim()
-                if (latest.isBlank()) {
-                    return@withContext UpdateCheckState.Error("未解析到有效版本号")
-                }
+                    val json = JSONObject(body)
+                    val rawTag = json.optString("tag_name", "").trim()
+                    val latest = rawTag.removePrefix("v").removePrefix("V").trim()
+                    if (latest.isBlank()) {
+                        lastError = "未解析到有效版本号"
+                        return@use
+                    }
 
-                val htmlUrl = json.optString("html_url", AppMeta.githubReleasesPageUrl)
-                    .ifBlank { AppMeta.githubReleasesPageUrl }
-                val notes = json.optString("body", "").trim()
+                    val htmlUrl = json.optString("html_url", AppMeta.githubReleasesPageUrl)
+                        .ifBlank { AppMeta.githubReleasesPageUrl }
+                    val notes = json.optString("body", "").trim()
 
-                var apkUrl = ""
-                var apkSize = 0L
-                val assets = json.optJSONArray("assets")
-                if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.optJSONObject(i) ?: continue
-                        val name = asset.optString("name", "")
-                        if (name.endsWith(".apk", ignoreCase = true)) {
-                            apkUrl = asset.optString("browser_download_url", "")
-                            apkSize = asset.optLong("size", 0L)
-                            break
+                    var apkUrl = ""
+                    var apkSize = 0L
+                    val assets = json.optJSONArray("assets")
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val asset = assets.optJSONObject(i) ?: continue
+                            val name = asset.optString("name", "")
+                            if (name.endsWith(".apk", ignoreCase = true)) {
+                                apkUrl = asset.optString("browser_download_url", "")
+                                apkSize = asset.optLong("size", 0L)
+                                break
+                            }
                         }
                     }
-                }
 
-                if (compareVersions(latest, current) > 0) {
-                    UpdateCheckState.Available(
-                        currentVersion = current,
-                        latestVersion = latest,
-                        releaseUrl = htmlUrl,
-                        apkDownloadUrl = apkUrl,
-                        apkSizeBytes = apkSize,
-                        notes = notes,
-                    )
-                } else {
-                    UpdateCheckState.UpToDate(currentVersion = current)
+                    return@withContext if (compareVersions(latest, current) > 0) {
+                        UpdateCheckState.Available(
+                            currentVersion = current,
+                            latestVersion = latest,
+                            releaseUrl = htmlUrl,
+                            apkDownloadUrl = apkUrl,
+                            apkSizeBytes = apkSize,
+                            notes = notes,
+                        )
+                    } else {
+                        UpdateCheckState.UpToDate(currentVersion = current)
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = "检查失败：${e.message ?: "请确认网络畅通"}"
             }
-        } catch (e: Exception) {
-            UpdateCheckState.Error("检查失败：${e.message ?: "请确认网络畅通"}")
         }
+
+        UpdateCheckState.Error(lastError ?: "检查失败，请确认网络畅通")
     }
 
-    /** 下载 APK 到应用专属缓存目录 updates/jinglian-update.apk */
+    /**
+     * 依次尝试国内多路加速线路下载 APK 到应用专属缓存目录 updates/jinglian-update.apk，
+     * 任一线路超时或失败自动切换下一条，下载完成后校验包名与签名证书一致。
+     */
     suspend fun downloadApk(
         context: Context,
         apkUrl: String,
@@ -152,54 +181,109 @@ object UpdateChecker {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val targetFile = File(dir, "jinglian-update.apk")
         val tmpFile = File(dir, "jinglian-update.apk.tmp")
-        if (tmpFile.exists()) tmpFile.delete()
         if (targetFile.exists()) targetFile.delete()
 
-        val request = Request.Builder()
-            .url(apkUrl)
-            .header("User-Agent", "JingLian-Android/${AppMeta.versionName(context)}")
-            .get()
-            .build()
+        var lastError: Throwable? = null
+        val ua = "JingLian-Android/${AppMeta.versionName(context)}"
 
-        try {
-            downloadClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("下载失败（HTTP ${response.code}）")
-                }
-                val respBody = response.body ?: throw IllegalStateException("下载响应为空")
-                val total = respBody.contentLength().takeIf { it > 0 } ?: expectedBytes
+        for (prefix in downloadMirrors) {
+            coroutineContext.ensureActive()
+            if (tmpFile.exists()) tmpFile.delete()
+            val candidateUrl = "$prefix$apkUrl"
+            try {
+                val request = Request.Builder()
+                    .url(candidateUrl)
+                    .header("User-Agent", ua)
+                    .get()
+                    .build()
 
-                respBody.byteStream().use { input ->
-                    FileOutputStream(tmpFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        var downloaded = 0L
-                        var lastNotifyMs = 0L
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastNotifyMs >= 100L || (total > 0 && downloaded >= total)) {
-                                lastNotifyMs = now
-                                onProgress(downloaded, total)
+                downloadClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("HTTP ${response.code}")
+                    }
+                    val respBody = response.body ?: throw IllegalStateException("响应为空")
+                    val total = respBody.contentLength().takeIf { it > 0 } ?: expectedBytes
+
+                    respBody.byteStream().use { input ->
+                        FileOutputStream(tmpFile).use { output ->
+                            val buffer = ByteArray(16 * 1024)
+                            var downloaded = 0L
+                            var lastNotifyMs = 0L
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastNotifyMs >= 100L || (total > 0 && downloaded >= total)) {
+                                    lastNotifyMs = now
+                                    onProgress(downloaded, total)
+                                }
+                            }
+                            output.flush()
+                            if (downloaded <= 0L) {
+                                throw IllegalStateException("未接收到数据")
                             }
                         }
-                        output.flush()
                     }
                 }
-            }
 
-            if (!tmpFile.renameTo(targetFile)) {
-                tmpFile.copyTo(targetFile, overwrite = true)
+                // 校验下载 APK 的包名与签名证书是否与本应用一致，杜绝任何中转篡改风险
+                verifyApkSignature(context, tmpFile)
+
+                if (!tmpFile.renameTo(targetFile)) {
+                    tmpFile.copyTo(targetFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                return@withContext targetFile
+            } catch (e: CancellationException) {
                 tmpFile.delete()
+                throw e
+            } catch (t: Throwable) {
+                tmpFile.delete()
+                lastError = t
             }
-            targetFile
-        } catch (t: Throwable) {
-            tmpFile.delete()
-            throw t
         }
+
+        throw IllegalStateException(
+            "所有下载线路均失败（${lastError?.message ?: "网络异常"}），可改用浏览器下载"
+        )
+    }
+
+    /** 校验安装包与当前已安装应用包名和签名指纹一致 */
+    @Suppress("DEPRECATION")
+    private fun verifyApkSignature(context: Context, apkFile: File) {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            ?: throw IllegalStateException("安装包解析失败，文件可能不完整")
+        if (archiveInfo.packageName != context.packageName) {
+            throw IllegalStateException("安装包包名不匹配")
+        }
+        val currentInfo = pm.getPackageInfo(context.packageName, flags)
+        val archiveDigests = extractCertDigests(archiveInfo)
+        val currentDigests = extractCertDigests(currentInfo)
+        if (archiveDigests.isEmpty() || archiveDigests != currentDigests) {
+            throw IllegalStateException("安装包签名校验未通过，已拦截安装")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractCertDigests(info: android.content.pm.PackageInfo): Set<String> {
+        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners
+        } else {
+            info.signatures
+        } ?: return emptySet()
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigs.map { sig ->
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 
     /** 拉起系统安装器（若尚未授予“安装未知应用”权限，则引导至对应设置页） */

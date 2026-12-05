@@ -99,7 +99,7 @@ fun PrivacySheet(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "不上传账号、设备信息、使用统计或崩溃日志；开启「自动检查更新」时每日最多查询一次 GitHub Releases 公开版本信息（可在设置中关闭）。",
+                    text = "不上传账号、设备信息、使用统计或崩溃日志；开启「自动检查更新」时仅查询 GitHub Releases 公开版本信息（可在设置中关闭）。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.secondary,
                 )

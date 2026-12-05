@@ -7,6 +7,7 @@ import com.nua.campusauth.data.CampusAuthRepository
 import com.nua.campusauth.data.model.AuthConfig
 import com.nua.campusauth.data.model.LogLevel
 import com.nua.campusauth.data.model.VpnMode
+import com.nua.campusauth.data.profile.SchoolProfiles
 import com.nua.campusauth.network.InstallLaunchResult
 import com.nua.campusauth.network.UpdateCheckState
 import com.nua.campusauth.network.UpdateChecker
@@ -28,7 +29,7 @@ import kotlinx.coroutines.launch
 
 data class HomeUiState(
     val account: String = "",
-    val carrier: String = "njxy",
+    val carrier: String = "@njxy",
     val password: String = "",
     val autoAuthEnabled: Boolean = true,
     val vpnDisconnectEnabled: Boolean = true,
@@ -36,7 +37,7 @@ data class HomeUiState(
     val preferredVpnMode: VpnMode = VpnMode.NOTIFY,  // 用户偏好（自动模式需无感增强）
     val autoClosePortalEnabled: Boolean = true,      // 认证后自动关闭系统认证页
     val captiveMode: Int = 0,           // 屏蔽系统认证弹窗：0关闭 1开启
-    val campusSsid: String = "NUA-@f-Young",
+    val campusSsid: String = SchoolProfiles.default.defaultSsidForCarrier("@njxy"),
     val shizukuRunning: Boolean = false,
     val shizukuGranted: Boolean = false,
     val shizukuInstalled: Boolean = false,
@@ -53,12 +54,16 @@ data class HomeUiState(
     val restoring: Boolean = false,
     val restored: Boolean = false,
     // 高级网关配置（多高校兼容）
-    val gatewayHost: String = "10.255.255.2",
-    val gatewayPort: String = "801",
-    val loginPath: String = "/eportal/portal/login",
-    val referer: String = "http://10.255.255.2/",
-    val callback: String = "dr1003",
-    val accountPrefix: String = ",1,",
+    val gatewayHost: String = SchoolProfiles.default.gatewayHost,
+    val gatewayPort: String = SchoolProfiles.default.gatewayPort,
+    val loginPath: String = SchoolProfiles.default.loginPath,
+    val referer: String = SchoolProfiles.default.referer,
+    val callback: String = SchoolProfiles.default.callback,
+    val accountPrefix: String = SchoolProfiles.default.accountPrefix,
+    val wlanAcName: String = SchoolProfiles.default.wlanAcName,
+    val jsVersion: String = SchoolProfiles.default.jsVersion,
+    val terminalType: String = SchoolProfiles.default.terminalType,
+    val schoolId: String = SchoolProfiles.default.schoolId,
     // 应用内更新检查、推送弹窗与下载安装状态
     val autoCheckUpdate: Boolean = true,
     val updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
@@ -81,10 +86,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingAutoMode = false
     private var updateDownloadJob: Job? = null
 
-    // 共享状态（日志/状态/本地IP），来自前台服务
+    // 共享状态（日志/状态/本地IP/实时SSID），来自前台服务
     val monitorLogs = MonitorState.logs
     val monitorStatus = MonitorState.status
     val monitorLocalIp = MonitorState.localIp
+    val monitorConnectedSsid = MonitorState.connectedSsid
     val serviceRunning = MonitorState.serviceRunning
 
     init {
@@ -110,6 +116,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 referer = saved.referer,
                 callback = saved.callback,
                 accountPrefix = saved.accountPrefix,
+                wlanAcName = saved.wlanAcName,
+                jsVersion = saved.jsVersion,
+                terminalType = saved.terminalType,
+                schoolId = saved.schoolId,
                 stealthMode = settings.stealthMode,
                 autoCheckUpdate = settings.autoCheckUpdate,
                 themeMode = app.themeStore.load(),
@@ -247,7 +257,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onAccountChange(value: String) = _uiState.update { it.copy(account = value) }
 
-    fun onCarrierChange(value: String) = _uiState.update { it.copy(carrier = value) }
+    fun onCarrierChange(value: String) {
+        _uiState.update { state ->
+            val presets = SchoolProfiles.default.presetSsids
+            val shouldSyncSsid = state.campusSsid.isBlank() ||
+                presets.any { it.equals(state.campusSsid, ignoreCase = true) }
+            val nextSsid = if (shouldSyncSsid) {
+                SchoolProfiles.default.defaultSsidForCarrier(value)
+            } else {
+                state.campusSsid
+            }
+            state.copy(carrier = value, campusSsid = nextSsid)
+        }
+    }
 
     fun onPasswordChange(value: String) = _uiState.update { it.copy(password = value) }
 
@@ -258,6 +280,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun onRefererChange(value: String) = _uiState.update { it.copy(referer = value) }
     fun onCallbackChange(value: String) = _uiState.update { it.copy(callback = value) }
     fun onAccountPrefixChange(value: String) = _uiState.update { it.copy(accountPrefix = value) }
+    fun onWlanAcNameChange(value: String) = _uiState.update { it.copy(wlanAcName = value) }
 
     /** 切换外观主题（跟随系统/浅色/深色） */
     fun onThemeModeChange(mode: ThemeMode) {
@@ -283,6 +306,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     referer = config.referer,
                     callback = config.callback,
                     accountPrefix = config.accountPrefix,
+                    wlanAcName = config.wlanAcName,
+                    jsVersion = config.jsVersion,
+                    terminalType = config.terminalType,
+                    schoolId = config.schoolId,
                 )
             }
             MonitorState.addLog("导入配置", "已导入网关配置")
@@ -303,6 +330,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         referer = referer,
         callback = callback,
         accountPrefix = accountPrefix,
+        wlanAcName = wlanAcName,
+        jsVersion = jsVersion,
+        terminalType = terminalType,
+        schoolId = schoolId,
     )
 
     fun onCampusSsidChange(value: String) {
@@ -352,10 +383,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 保存配置（加密落盘） */
+    /** 保存配置（加密落盘账号，同时同步运营商默认 SSID 并应用弹窗规则） */
     fun saveConfig() {
         val state = _uiState.value
         configStore.save(state.toAuthConfig())
+        persistSettings()
+        if (state.shizukuGranted) {
+            CaptivePortalController.applyVivoPortalBlock(getApplication())
+        }
         MonitorState.addLog("保存配置", "已加密保存账号信息")
     }
 
@@ -403,15 +438,21 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun copyLogs(): String = MonitorState.copyLogs()
 
-    /** 启动时每日最多静默检查一次新版本，发现未忽略的新版才弹窗推送 */
+    /** 启动时静默检查新版本：版本变化时立即检查，同版本冷却 10 分钟；发现未忽略的新版自动弹窗推送 */
     private fun maybeAutoCheckUpdate() {
+        val ctx = getApplication<Application>()
+        val currentVer = com.nua.campusauth.AppMeta.versionName(ctx)
+        val lastVer = settingsStore.getLastUpdateCheckAppVersion()
         val now = System.currentTimeMillis()
-        if (now - settingsStore.getLastUpdateCheckMs() < UPDATE_CHECK_INTERVAL_MS) return
+        if (currentVer == lastVer && now - settingsStore.getLastUpdateCheckMs() < UPDATE_CHECK_INTERVAL_MS) {
+            return
+        }
         viewModelScope.launch {
-            val result = UpdateChecker.checkLatest(getApplication())
+            val result = UpdateChecker.checkLatest(ctx)
             when (result) {
                 is UpdateCheckState.Available -> {
                     settingsStore.setLastUpdateCheckMs(now)
+                    settingsStore.setLastUpdateCheckAppVersion(currentVer)
                     val ignored = settingsStore.getIgnoredUpdateVersion()
                     _uiState.update {
                         it.copy(
@@ -422,6 +463,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 is UpdateCheckState.UpToDate -> {
                     settingsStore.setLastUpdateCheckMs(now)
+                    settingsStore.setLastUpdateCheckAppVersion(currentVer)
                     _uiState.update { it.copy(updateCheckState = result) }
                 }
                 else -> {
@@ -441,9 +483,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
         _uiState.update { it.copy(updateCheckState = UpdateCheckState.Checking) }
         viewModelScope.launch {
-            val result = UpdateChecker.checkLatest(getApplication())
+            val ctx = getApplication<Application>()
+            val result = UpdateChecker.checkLatest(ctx)
             if (result is UpdateCheckState.Available || result is UpdateCheckState.UpToDate) {
                 settingsStore.setLastUpdateCheckMs(System.currentTimeMillis())
+                settingsStore.setLastUpdateCheckAppVersion(com.nua.campusauth.AppMeta.versionName(ctx))
             }
             _uiState.update {
                 it.copy(
@@ -531,7 +575,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
-        private const val UPDATE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+        private const val UPDATE_CHECK_INTERVAL_MS = 10L * 60 * 1000
     }
 
     private fun persistSettings() {

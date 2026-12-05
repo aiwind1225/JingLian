@@ -20,10 +20,12 @@ import android.os.IBinder
 import com.nua.campusauth.MainActivity
 import com.nua.campusauth.R
 import com.nua.campusauth.data.CampusAuthRepository
+import com.nua.campusauth.data.SettingsStore
 import com.nua.campusauth.data.model.AppSettings
 import com.nua.campusauth.data.model.AuthConfig
 import com.nua.campusauth.data.model.LogLevel
 import com.nua.campusauth.data.model.VpnMode
+import com.nua.campusauth.data.profile.SchoolProfiles
 import com.nua.campusauth.network.NetworkBinder
 import com.nua.campusauth.shizuku.ShizukuHelper
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +63,7 @@ class MonitorForegroundService : Service() {
     private var vpnPollJob: Job? = null
     private var wifiPollJob: Job? = null
     private var portalCloseJob: Job? = null
+    private var vpnActionJob: Job? = null
     // 轮询兜底用：当前连接周期是否已认证成功 / 是否凭证错误（凭证错误必须熔断，禁止重试）
     private var authedCurrentNetwork = false
     private var credentialFailed = false
@@ -77,9 +80,12 @@ class MonitorForegroundService : Service() {
 
     // VPN 状态记忆：开 VPN 前 Wi-Fi 原本是否处于连接状态（由本 App 主动关掉的才恢复）
     private var wifiWasOnBeforeVpn = false
+    // 动态记忆断网前连接的 Wi-Fi SSID（优先真实读取，未读到时回退用户所选运营商默认 SSID）
+    private var lastConnectedSsid = ""
 
     override fun onCreate() {
         super.onCreate()
+        lastConnectedSsid = settingsStore().getLastConnectedSsid()
         MonitorState.setServiceRunning(true)
         MonitorState.setStatus("运行中")
         startForeground(NOTIFICATION_ID, buildNotification("运行中"))
@@ -111,6 +117,7 @@ class MonitorForegroundService : Service() {
         vpnPollJob?.cancel()
         wifiPollJob?.cancel()
         portalCloseJob?.cancel()
+        vpnActionJob?.cancel()
         scope.cancel()
         MonitorState.setServiceRunning(false)
         MonitorState.setStatus("已停止")
@@ -230,6 +237,7 @@ class MonitorForegroundService : Service() {
                     currentIp = ip
                     MonitorState.setLocalIp(ip)
                     MonitorState.addLog("获取 IP", "本机 IPv4：$ip")
+                    scope.launch(Dispatchers.IO) { updateLiveWifiSsid(network) }
                     scheduleAuth("Wi-Fi 就绪自动认证")
                     // 免定位模式异网秒恢复：连上 Wi-Fi 后检查是否校园网
                     CaptivePortalController.onWifiConnected(this@MonitorForegroundService)
@@ -246,6 +254,7 @@ class MonitorForegroundService : Service() {
                     authedNetwork = null
                     nonCampusNetworks.clear()
                     MonitorState.setLocalIp(null)
+                    MonitorState.setConnectedSsid(null)
                     MonitorState.setStatus("Wi-Fi 已断开")
                     MonitorState.addLog("Wi-Fi 已断开", "等待重新连接")
                     // 信号联动：断开校园网 → 免定位模式启动恢复倒计时
@@ -310,6 +319,7 @@ class MonitorForegroundService : Service() {
             authRetryCount = 0
             MonitorState.setLocalIp(ip)
             MonitorState.addLog("轮询兜底", "Wi-Fi 已连接但回调未触发（IP $ip）")
+            scope.launch(Dispatchers.IO) { updateLiveWifiSsid(network) }
         }
 
         // 3) 守卫：已认证 / 凭证错误熔断 / 重试次数 / 最小间隔
@@ -442,16 +452,20 @@ class MonitorForegroundService : Service() {
         }
     }
 
-    /** VPN 状态统一处理（带去重，避免 callback 与轮询重复触发） */
+    /** VPN 状态统一处理（带去重，且串行切到 IO 协程避免阻塞网络回调线程） */
     private fun onVpnStateChanged(active: Boolean) {
         if (active == vpnActive) return
         vpnActive = active
-        if (active) {
-            MonitorState.addLog("VPN 已开启", "检测到 VPN 连接")
-            handleVpnOn()
-        } else {
-            MonitorState.addLog("VPN 已关闭", "VPN 连接已断开")
-            handleVpnOff()
+        val previousJob = vpnActionJob
+        vpnActionJob = scope.launch(Dispatchers.IO) {
+            previousJob?.join()
+            if (active) {
+                MonitorState.addLog("VPN 已开启", "检测到 VPN 连接")
+                handleVpnOn()
+            } else {
+                MonitorState.addLog("VPN 已关闭", "VPN 连接已断开")
+                handleVpnOff()
+            }
         }
     }
 
@@ -463,7 +477,7 @@ class MonitorForegroundService : Service() {
         vpnCallback = null
     }
 
-    /** VPN 开启时：根据模式断开 Wi-Fi（并记忆断开前 Wi-Fi 是否连接） */
+    /** VPN 开启时：记忆当前连接的 Wi-Fi SSID 并断开 Wi-Fi */
     private fun handleVpnOn() {
         val settings = loadSettings()
         if (!settings.vpnDisconnectEnabled) return
@@ -471,8 +485,26 @@ class MonitorForegroundService : Service() {
         // 记录开 VPN 前 Wi-Fi 是否处于「已连接」状态（用于关 VPN 时决定是否恢复）。
         // 必须按"是否连着网络"判断，不能只看 Wi-Fi 开关：纯流量下开 VPN 时 Wi-Fi 开关
         // 可能本来就是开的，关闭 VPN 后不该误把它当作"被我断掉的"去回连。
-        wifiWasOnBeforeVpn = currentWifiNetwork != null ||
-            NetworkBinder.getWifiNetwork(this@MonitorForegroundService) != null
+        val wifiNet = currentWifiNetwork ?: NetworkBinder.getWifiNetwork(this@MonitorForegroundService)
+        wifiWasOnBeforeVpn = wifiNet != null
+        if (wifiWasOnBeforeVpn) {
+            val detectedSsid = resolveCurrentWifiSsid(wifiNet)
+            val targetSsid = detectedSsid
+                ?.takeIf { it.isNotBlank() }
+                ?: resolveFallbackSsid(settings, loadConfig())
+            if (targetSsid.isNotBlank()) {
+                lastConnectedSsid = targetSsid
+                settingsStore().setLastConnectedSsid(targetSsid)
+                MonitorState.addLog(
+                    "VPN 断网",
+                    if (detectedSsid != null) {
+                        "已记录断网前 Wi-Fi：$targetSsid"
+                    } else {
+                        "未获取到当前 SSID，回退记录：$targetSsid"
+                    },
+                )
+            }
+        }
 
         if (isAutoVpnModeAvailable(settings)) {
             val ok = ShizukuHelper.disableWifi()
@@ -591,7 +623,10 @@ class MonitorForegroundService : Service() {
     private fun scheduleWifiReconnect(reason: String) {
         val settings = loadSettings()
         if (!isAutoVpnModeAvailable(settings)) return
-        if (settings.campusSsid.isBlank()) return
+        val targetSsid = lastConnectedSsid
+            .ifBlank { settingsStore().getLastConnectedSsid() }
+            .ifBlank { resolveFallbackSsid(settings, loadConfig()) }
+        if (targetSsid.isBlank()) return
         // VPN 开启时不要回连 Wi-Fi（避免刚断又连）
         if (vpnActive) return
 
@@ -601,15 +636,14 @@ class MonitorForegroundService : Service() {
             repeat(2) { attempt ->
                 delay(if (attempt == 0) 2500 else 4000)  // 首次 2.5s，第二次 4s
                 if (currentWifiNetwork != null || vpnActive) return@launch  // 已连上或 VPN 又开了，停止
-                val ssid = settings.campusSsid
                 MonitorState.addLog(
                     "主动回连",
-                    "$reason：第 ${attempt + 1} 次尝试连接 $ssid"
+                    "$reason：第 ${attempt + 1} 次尝试连接 $targetSsid"
                 )
-                val ok = ShizukuHelper.connectWifi(ssid)
+                val ok = ShizukuHelper.connectWifi(targetSsid)
                 MonitorState.addLog(
                     "主动回连",
-                    if (ok) "已发起连接 $ssid" else "连接 $ssid 失败"
+                    if (ok) "已发起连接 $targetSsid" else "连接 $targetSsid 失败"
                 )
                 // 发起连接后等待系统完成，若仍未连上则下一轮重试
                 delay(1500)
@@ -617,10 +651,34 @@ class MonitorForegroundService : Service() {
         }
     }
 
-    private fun loadSettings(): AppSettings {
-        val store = (application as com.nua.campusauth.CampusAuthApp).settingsStore
-        return store.load()
+    private fun updateLiveWifiSsid(network: Network?) {
+        val ssid = resolveCurrentWifiSsid(network)
+        if (!ssid.isNullOrBlank()) {
+            MonitorState.setConnectedSsid(ssid)
+            if (!vpnActive) {
+                lastConnectedSsid = ssid
+                settingsStore().setLastConnectedSsid(ssid)
+            }
+        }
     }
+
+    private fun resolveCurrentWifiSsid(network: Network?): String? {
+        if (ShizukuHelper.hasPermission()) {
+            val fromShizuku = ShizukuHelper.getCurrentSsid()
+            if (!fromShizuku.isNullOrBlank()) return fromShizuku
+        }
+        return NetworkBinder.getWifiSsid(this, network)
+    }
+
+    private fun resolveFallbackSsid(settings: AppSettings, config: AuthConfig): String {
+        val ispDefault = SchoolProfiles.default.defaultSsidForCarrier(config.carrier)
+        return settings.campusSsid.trim().ifBlank { ispDefault }
+    }
+
+    private fun settingsStore(): SettingsStore =
+        (application as com.nua.campusauth.CampusAuthApp).settingsStore
+
+    private fun loadSettings(): AppSettings = settingsStore().load()
 
     /**
      * 自动模式当前是否真正可用：用户偏好为自动模式，且无感增强（Shizuku）运行并已授权。

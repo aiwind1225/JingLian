@@ -62,6 +62,7 @@ fun HomeScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val status by viewModel.monitorStatus.collectAsStateWithLifecycle()
     val localIp by viewModel.monitorLocalIp.collectAsStateWithLifecycle()
+    val connectedSsid by viewModel.monitorConnectedSsid.collectAsStateWithLifecycle()
     val logs by viewModel.monitorLogs.collectAsStateWithLifecycle()
     val serviceRunning by viewModel.serviceRunning.collectAsStateWithLifecycle()
     val colors = CampusTheme.colors
@@ -134,7 +135,7 @@ fun HomeScreen(
             StatusCard(
                 statusText = status,
                 localIp = localIp,
-                campusSsid = state.campusSsid,
+                campusSsid = connectedSsid ?: state.campusSsid,
                 statusColor = statusColor,
                 authenticating = authenticating,
                 onLoginClick = viewModel::login,
@@ -233,6 +234,7 @@ fun HomeScreen(
         referer = state.referer,
         callback = state.callback,
         accountPrefix = state.accountPrefix,
+        wlanAcName = state.wlanAcName,
         onCampusSsidChange = viewModel::onCampusSsidChange,
         onGatewayHostChange = viewModel::onGatewayHostChange,
         onGatewayPortChange = viewModel::onGatewayPortChange,
@@ -240,6 +242,7 @@ fun HomeScreen(
         onRefererChange = viewModel::onRefererChange,
         onCallbackChange = viewModel::onCallbackChange,
         onAccountPrefixChange = viewModel::onAccountPrefixChange,
+        onWlanAcNameChange = viewModel::onWlanAcNameChange,
         onSaveConfig = viewModel::saveConfig,
         onExportJson = viewModel::exportConfigJson,
         onImportJson = viewModel::importConfigJson,
