@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 偏心波源 (cx=32, cy=76, r=3.6) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M28.4,76 A3.6,3.6 0 1,0 35.6,76 A3.6,3.6 0 1,0 28.4,76 Z" />
+
+    <!-- 第 1 环 (r=15, stroke=4.4) -->
+    <path
+        android:pathData="M17,76 A15,15 0 1,0 47,76 A15,15 0 1,0 17,76 Z"
+        android:fillColor="#00000000"
+        android:strokeWidth="4.4"
+        android:strokeColor="#FFFFFFFF" />
+
+    <!-- 第 2 环 (r=27, stroke=2.54) -->
+    <path
+        android:pathData="M5,76 A27,27 0 1,0 59,76 A27,27 0 1,0 5,76 Z"
+        android:fillColor="#00000000"
+        android:strokeWidth="2.54"
+        android:strokeColor="#FFFFFFFF" />
+
+    <!-- 第 3 环 (r=39, stroke=1.47) -->
+    <path
+        android:pathData="M-7,76 A39,39 0 1,0 71,76 A39,39 0 1,0 -7,76 Z"
+        android:fillColor="#00000000"
+        android:strokeWidth="1.47"
+        android:strokeColor="#FFFFFFFF" />
+
+    <!-- 第 4 环 (r=51, stroke=0.85) -->
+    <path
+        android:pathData="M-19,76 A51,51 0 1,0 83,76 A51,51 0 1,0 -19,76 Z"
+        android:fillColor="#00000000"
+        android:strokeWidth="0.85"
+        android:strokeColor="#FFFFFFFF" />
+</vector>

@@ -1,0 +1,64 @@
+package com.nua.campusauth.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.nua.campusauth.data.model.AppSettings
+import com.nua.campusauth.data.model.VpnMode
+
+/**
+ * 自动化设置存储（非敏感，普通 SharedPreferences）。
+ */
+class SettingsStore(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("campus_auth_settings", Context.MODE_PRIVATE)
+
+    fun load(): AppSettings {
+        // 兼容旧版本：老用户若开过「Shizuku 极客模式」，迁移为「自动模式」偏好
+        val legacyGeek = prefs.getBoolean(KEY_GEEK_MODE_LEGACY, false)
+        val preferredVpnMode = if (prefs.contains(KEY_VPN_MODE)) {
+            VpnMode.fromName(prefs.getString(KEY_VPN_MODE, null))
+        } else {
+            if (legacyGeek) VpnMode.AUTO else VpnMode.NOTIFY
+        }
+
+        return AppSettings(
+            autoAuthEnabled = prefs.getBoolean(KEY_AUTO_AUTH, true),
+            vpnDisconnectEnabled = prefs.getBoolean(KEY_VPN_DISCONNECT, true),
+            vpnRestoreEnabled = prefs.getBoolean(KEY_VPN_RESTORE, true),
+            preferredVpnMode = preferredVpnMode,
+            autoClosePortalEnabled = prefs.getBoolean(KEY_AUTO_CLOSE_PORTAL, true),
+            captiveMode = prefs.getInt(KEY_CAPTIVE_MODE, 0),
+            restoreWifiSsid = prefs.getString(KEY_RESTORE_SSID, "") ?: "",
+            campusSsid = prefs.getString(KEY_CAMPUS_SSID, "NUA-@f-Young") ?: "NUA-@f-Young",
+            stealthMode = prefs.getBoolean(KEY_STEALTH_MODE, false),
+        )
+    }
+
+    fun save(settings: AppSettings) {
+        prefs.edit()
+            .putBoolean(KEY_AUTO_AUTH, settings.autoAuthEnabled)
+            .putBoolean(KEY_VPN_DISCONNECT, settings.vpnDisconnectEnabled)
+            .putBoolean(KEY_VPN_RESTORE, settings.vpnRestoreEnabled)
+            .putString(KEY_VPN_MODE, settings.preferredVpnMode.name)
+            .putBoolean(KEY_AUTO_CLOSE_PORTAL, settings.autoClosePortalEnabled)
+            .putInt(KEY_CAPTIVE_MODE, settings.captiveMode)
+            .putString(KEY_RESTORE_SSID, settings.restoreWifiSsid)
+            .putString(KEY_CAMPUS_SSID, settings.campusSsid)
+            .putBoolean(KEY_STEALTH_MODE, settings.stealthMode)
+            .apply()
+    }
+
+    companion object {
+        private const val KEY_AUTO_AUTH = "auto_auth"
+        private const val KEY_VPN_DISCONNECT = "vpn_disconnect"
+        private const val KEY_VPN_RESTORE = "vpn_restore"
+        private const val KEY_VPN_MODE = "preferred_vpn_mode"
+        private const val KEY_AUTO_CLOSE_PORTAL = "auto_close_portal"
+        private const val KEY_GEEK_MODE_LEGACY = "geek_mode"
+        private const val KEY_CAPTIVE_MODE = "captive_mode"
+        private const val KEY_RESTORE_SSID = "restore_ssid"
+        private const val KEY_CAMPUS_SSID = "campus_ssid"
+        private const val KEY_STEALTH_MODE = "stealth_mode"
+    }
+}

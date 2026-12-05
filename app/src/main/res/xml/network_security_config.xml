@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        允许对校园网认证网关发起明文 HTTP 请求。
+        Android 9+ 默认禁止明文流量，不配置此项登录请求会被系统直接拦截。
+        base-config 保持系统默认（禁止明文），仅对认证网关网段放行明文。
+    -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.255.255.2</domain>
+        <domain includeSubdomains="false">10.0.0.0</domain>
+        <domain includeSubdomains="false">10.54.0.1</domain>
+    </domain-config>
+</network-security-config>

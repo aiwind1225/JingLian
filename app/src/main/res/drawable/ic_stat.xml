@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知栏小图标：必须为纯白 + 透明背景（系统按主题着色）。
+     采用与桌面图标一致的「偏心余波」母题：左下波源 + 向右上扩散的波纹，
+     但只保留圆点与两道较粗弧线，确保 ~24dp 尺寸下不糊成一团。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 波源圆点 (cx=5, cy=18, r=1.8) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M3.2,18 A1.8,1.8 0 1,0 6.8,18 A1.8,1.8 0 1,0 3.2,18 Z" />
+
+    <!-- 第一道波纹 (r=6) -->
+    <path
+        android:pathData="M5,12 A6,6 0 0,1 11,18"
+        android:fillColor="#00000000"
+        android:strokeWidth="2.2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round" />
+
+    <!-- 第二道波纹 (r=11) -->
+    <path
+        android:pathData="M5,7 A11,11 0 0,1 16,18"
+        android:fillColor="#00000000"
+        android:strokeWidth="1.7"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round" />
+
+    <!-- 第三道波纹 (r=16, 最外) -->
+    <path
+        android:pathData="M5,2 A16,16 0 0,1 21,18"
+        android:fillColor="#00000000"
+        android:strokeWidth="1.2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round" />
+</vector>

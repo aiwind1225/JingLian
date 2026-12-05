@@ -1,0 +1,19 @@
+*.iml
+.gradle/
+.kotlin/
+local.properties
+.idea/
+.DS_Store
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+# 签名密钥（绝不能提交）
+keystore.properties
+release.keystore
+*.jks
+*.keystore
+# 原始字体素材（子集化后无需打包）
+fonts_raw/
