@@ -19,6 +19,9 @@
     <!-- 保活向导：拉起「忽略电池优化」的系统授权弹窗需要此权限（本应用核心功能即后台常驻） -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- 应用内更新：下载新版本 APK 后拉起系统安装器 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application
         android:name=".CampusAuthApp"
         android:allowBackup="false"
@@ -59,6 +62,17 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="校园网自动认证后台服务，用于检测 Wi-Fi 与 VPN 连接状态变化" />
         </service>
+
+        <!-- 应用内更新 FileProvider（仅用于分享缓存中的新版本 APK 给系统安装器） -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- 守护广播：开机自启，复活前台服务 -->
         <receiver

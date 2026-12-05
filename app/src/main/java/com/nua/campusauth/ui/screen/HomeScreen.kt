@@ -50,6 +50,7 @@ import com.nua.campusauth.ui.screen.components.SettingsSheet
 import com.nua.campusauth.ui.screen.components.ShizukuGuideSheet
 import com.nua.campusauth.ui.screen.components.StatusCard
 import com.nua.campusauth.ui.screen.components.ToggleCard
+import com.nua.campusauth.ui.screen.components.UpdateSheet
 import com.nua.campusauth.ui.screen.components.helpBody
 import com.nua.campusauth.ui.screen.components.helpTitle
 import com.nua.campusauth.ui.theme.CampusTheme
@@ -265,6 +266,8 @@ fun HomeScreen(
             viewModel.resetRestoreState()
             restoreOpen = true
         },
+        autoCheckUpdate = state.autoCheckUpdate,
+        onAutoCheckUpdateChange = viewModel::onAutoCheckUpdateChange,
         updateState = state.updateCheckState,
         onCheckUpdate = viewModel::checkForUpdates,
         stealthMode = state.stealthMode,
@@ -314,6 +317,18 @@ fun HomeScreen(
         onDismiss = { aboutOpen = false },
         updateState = state.updateCheckState,
         onCheckUpdate = viewModel::checkForUpdates,
+    )
+
+    UpdateSheet(
+        show = state.showUpdateDialog,
+        available = state.updateCheckState as? com.nua.campusauth.network.UpdateCheckState.Available,
+        downloadState = state.updateDownloadState,
+        installNeedsPermission = state.updateInstallNeedsPermission,
+        onDismiss = viewModel::dismissUpdateDialog,
+        onStartDownload = viewModel::startUpdateDownload,
+        onCancelDownload = viewModel::cancelUpdateDownload,
+        onInstallNow = viewModel::installDownloadedUpdate,
+        onIgnoreVersion = viewModel::ignoreCurrentUpdate,
     )
 
     RestoreConfirmSheet(

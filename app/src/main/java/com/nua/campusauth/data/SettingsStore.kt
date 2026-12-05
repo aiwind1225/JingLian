@@ -32,6 +32,7 @@ class SettingsStore(context: Context) {
             restoreWifiSsid = prefs.getString(KEY_RESTORE_SSID, "") ?: "",
             campusSsid = prefs.getString(KEY_CAMPUS_SSID, "NUA-@f-Young") ?: "NUA-@f-Young",
             stealthMode = prefs.getBoolean(KEY_STEALTH_MODE, false),
+            autoCheckUpdate = prefs.getBoolean(KEY_AUTO_CHECK_UPDATE, true),
         )
     }
 
@@ -46,7 +47,20 @@ class SettingsStore(context: Context) {
             .putString(KEY_RESTORE_SSID, settings.restoreWifiSsid)
             .putString(KEY_CAMPUS_SSID, settings.campusSsid)
             .putBoolean(KEY_STEALTH_MODE, settings.stealthMode)
+            .putBoolean(KEY_AUTO_CHECK_UPDATE, settings.autoCheckUpdate)
             .apply()
+    }
+
+    fun getLastUpdateCheckMs(): Long = prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+
+    fun setLastUpdateCheckMs(ms: Long) {
+        prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, ms).apply()
+    }
+
+    fun getIgnoredUpdateVersion(): String = prefs.getString(KEY_IGNORED_UPDATE_VERSION, "") ?: ""
+
+    fun setIgnoredUpdateVersion(version: String) {
+        prefs.edit().putString(KEY_IGNORED_UPDATE_VERSION, version).apply()
     }
 
     companion object {
@@ -60,5 +74,8 @@ class SettingsStore(context: Context) {
         private const val KEY_RESTORE_SSID = "restore_ssid"
         private const val KEY_CAMPUS_SSID = "campus_ssid"
         private const val KEY_STEALTH_MODE = "stealth_mode"
+        private const val KEY_AUTO_CHECK_UPDATE = "auto_check_update"
+        private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+        private const val KEY_IGNORED_UPDATE_VERSION = "ignored_update_version"
     }
 }

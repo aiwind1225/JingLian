@@ -99,7 +99,7 @@ fun PrivacySheet(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "不主动在后台联网，不上传设备信息、使用统计或崩溃日志；仅在您手动点击「检查更新」时请求 GitHub Releases 接口。",
+                    text = "不上传账号、设备信息、使用统计或崩溃日志；开启「自动检查更新」时每日最多查询一次 GitHub Releases 公开版本信息（可在设置中关闭）。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.secondary,
                 )
@@ -114,6 +114,7 @@ fun PrivacySheet(
                     Triple("通知", "前台服务常驻提示", "必需"),
                     Triple("忽略电池优化", "保证后台稳定", "建议"),
                     Triple("Shizuku", "无感增强三条指令", "可选"),
+                    Triple("应用内安装", "自动下载新版后安装", "可选"),
                 )
                 perms.forEach { (name, usage, level) ->
                     Row(

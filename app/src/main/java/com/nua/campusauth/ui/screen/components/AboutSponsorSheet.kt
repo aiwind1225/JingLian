@@ -303,11 +303,14 @@ fun AboutSponsorSheet(
                         .fillMaxWidth()
                         .height(44.dp)
                         .background(colors.onBackground, RoundedCornerShape(6.dp))
-                        .clickable { openExternalUrl(context, updateState.releaseUrl) },
+                        .clickable {
+                            onDismiss()
+                            onCheckUpdate()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "前往 GitHub 下载新版 →",
+                        text = "立即下载并安装新版 →",
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.background,
                     )

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 仅共享应用内置缓存中的更新包目录，无需外部存储权限 -->
+    <cache-path
+        name="apk_updates"
+        path="updates/" />
+</paths>

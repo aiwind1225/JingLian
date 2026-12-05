@@ -7,14 +7,18 @@ import com.nua.campusauth.data.CampusAuthRepository
 import com.nua.campusauth.data.model.AuthConfig
 import com.nua.campusauth.data.model.LogLevel
 import com.nua.campusauth.data.model.VpnMode
+import com.nua.campusauth.network.InstallLaunchResult
 import com.nua.campusauth.network.UpdateCheckState
 import com.nua.campusauth.network.UpdateChecker
+import com.nua.campusauth.network.UpdateDownloadState
 import com.nua.campusauth.service.CaptivePortalController
 import com.nua.campusauth.service.MonitorForegroundService
 import com.nua.campusauth.service.MonitorState
 import com.nua.campusauth.shizuku.ShizukuHelper
 import com.nua.campusauth.ui.theme.ThemeMode
 import com.nua.campusauth.util.KeepAliveHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import rikka.shizuku.Shizuku
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,8 +59,12 @@ data class HomeUiState(
     val referer: String = "http://10.255.255.2/",
     val callback: String = "dr1003",
     val accountPrefix: String = ",1,",
-    // 手动检查更新状态
+    // 应用内更新检查、推送弹窗与下载安装状态
+    val autoCheckUpdate: Boolean = true,
     val updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
+    val showUpdateDialog: Boolean = false,
+    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
+    val updateInstallNeedsPermission: Boolean = false,
 )
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -71,6 +79,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 用户点过置灰的「自动模式」，等待授权完成后自动切换 */
     private var pendingAutoMode = false
+    private var updateDownloadJob: Job? = null
 
     // 共享状态（日志/状态/本地IP），来自前台服务
     val monitorLogs = MonitorState.logs
@@ -102,6 +111,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 callback = saved.callback,
                 accountPrefix = saved.accountPrefix,
                 stealthMode = settings.stealthMode,
+                autoCheckUpdate = settings.autoCheckUpdate,
                 themeMode = app.themeStore.load(),
                 onboardingCompleted = app.onboardingStore.isCompleted(),
             )
@@ -117,6 +127,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         // 监听授权结果
         Shizuku.addRequestPermissionResultListener { _, _ ->
             refreshShizukuState()
+        }
+        // 启动时每日静默检查一次新版本（已完成引导且开启自动检查更新时）
+        if (app.onboardingStore.isCompleted() && settings.autoCheckUpdate) {
+            maybeAutoCheckUpdate()
         }
     }
 
@@ -166,14 +180,24 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         app.onboardingStore.markCompleted()
         _uiState.update { it.copy(onboardingCompleted = true) }
         MonitorState.addLog("引导完成", "已进入主界面")
+        if (_uiState.value.autoCheckUpdate) {
+            maybeAutoCheckUpdate()
+        }
     }
 
     /** 刷新后台保活相关状态（从系统设置页返回时调用） */
     fun refreshKeepAliveState() {
+        val ctx = getApplication<Application>()
+        val canInstall = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            ctx.packageManager.canRequestPackageInstalls()
+        } else {
+            true
+        }
         _uiState.update {
             it.copy(
-                batteryIgnored = KeepAliveHelper.isIgnoringBatteryOptimizations(getApplication()),
-                notificationGranted = KeepAliveHelper.isNotificationGranted(getApplication()),
+                batteryIgnored = KeepAliveHelper.isIgnoringBatteryOptimizations(ctx),
+                notificationGranted = KeepAliveHelper.isNotificationGranted(ctx),
+                updateInstallNeedsPermission = if (canInstall) false else it.updateInstallNeedsPermission,
             )
         }
     }
@@ -379,14 +403,135 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun copyLogs(): String = MonitorState.copyLogs()
 
-    /** 手动检查更新（仅用户主动点击时触发） */
+    /** 启动时每日最多静默检查一次新版本，发现未忽略的新版才弹窗推送 */
+    private fun maybeAutoCheckUpdate() {
+        val now = System.currentTimeMillis()
+        if (now - settingsStore.getLastUpdateCheckMs() < UPDATE_CHECK_INTERVAL_MS) return
+        viewModelScope.launch {
+            val result = UpdateChecker.checkLatest(getApplication())
+            when (result) {
+                is UpdateCheckState.Available -> {
+                    settingsStore.setLastUpdateCheckMs(now)
+                    val ignored = settingsStore.getIgnoredUpdateVersion()
+                    _uiState.update {
+                        it.copy(
+                            updateCheckState = result,
+                            showUpdateDialog = result.latestVersion != ignored,
+                        )
+                    }
+                }
+                is UpdateCheckState.UpToDate -> {
+                    settingsStore.setLastUpdateCheckMs(now)
+                    _uiState.update { it.copy(updateCheckState = result) }
+                }
+                else -> {
+                    // 静默检查失败或未发版时不弹窗、不刷错误，也不占冷却时间
+                }
+            }
+        }
+    }
+
+    /** 手动检查更新（或用户主动打开更新弹窗） */
     fun checkForUpdates() {
-        if (_uiState.value.updateCheckState is UpdateCheckState.Checking) return
+        val current = _uiState.value.updateCheckState
+        if (current is UpdateCheckState.Checking) return
+        if (current is UpdateCheckState.Available) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
+            return
+        }
         _uiState.update { it.copy(updateCheckState = UpdateCheckState.Checking) }
         viewModelScope.launch {
             val result = UpdateChecker.checkLatest(getApplication())
-            _uiState.update { it.copy(updateCheckState = result) }
+            if (result is UpdateCheckState.Available || result is UpdateCheckState.UpToDate) {
+                settingsStore.setLastUpdateCheckMs(System.currentTimeMillis())
+            }
+            _uiState.update {
+                it.copy(
+                    updateCheckState = result,
+                    showUpdateDialog = result is UpdateCheckState.Available,
+                    updateDownloadState = UpdateDownloadState.Idle,
+                    updateInstallNeedsPermission = false,
+                )
+            }
         }
+    }
+
+    fun onAutoCheckUpdateChange(enabled: Boolean) {
+        _uiState.update { it.copy(autoCheckUpdate = enabled) }
+        persistSettings()
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun ignoreCurrentUpdate(version: String) {
+        settingsStore.setIgnoredUpdateVersion(version)
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun startUpdateDownload() {
+        val available = _uiState.value.updateCheckState as? UpdateCheckState.Available ?: return
+        if (available.apkDownloadUrl.isBlank()) return
+        updateDownloadJob?.cancel()
+        _uiState.update {
+            it.copy(
+                updateDownloadState = UpdateDownloadState.Downloading(0L, available.apkSizeBytes),
+                updateInstallNeedsPermission = false,
+            )
+        }
+        updateDownloadJob = viewModelScope.launch {
+            try {
+                val file = UpdateChecker.downloadApk(
+                    context = getApplication(),
+                    apkUrl = available.apkDownloadUrl,
+                    expectedBytes = available.apkSizeBytes,
+                ) { done, total ->
+                    _uiState.update {
+                        it.copy(updateDownloadState = UpdateDownloadState.Downloading(done, total))
+                    }
+                }
+                _uiState.update { it.copy(updateDownloadState = UpdateDownloadState.Ready(file)) }
+                installDownloadedUpdate()
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(updateDownloadState = UpdateDownloadState.Idle) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        updateDownloadState = UpdateDownloadState.Error(
+                            "下载失败：${e.message ?: "请检查网络或改用浏览器下载"}"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _uiState.update { it.copy(updateDownloadState = UpdateDownloadState.Idle) }
+    }
+
+    fun installDownloadedUpdate() {
+        val ready = _uiState.value.updateDownloadState as? UpdateDownloadState.Ready ?: return
+        when (val result = UpdateChecker.installApk(getApplication(), ready.apkFile)) {
+            InstallLaunchResult.Launched -> {
+                _uiState.update { it.copy(updateInstallNeedsPermission = false) }
+            }
+            InstallLaunchResult.NeedsPermission -> {
+                _uiState.update { it.copy(updateInstallNeedsPermission = true) }
+            }
+            is InstallLaunchResult.Error -> {
+                _uiState.update {
+                    it.copy(updateDownloadState = UpdateDownloadState.Error(result.message))
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val UPDATE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
     }
 
     private fun persistSettings() {
@@ -401,6 +546,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 captiveMode = s.captiveMode,
                 campusSsid = s.campusSsid,
                 stealthMode = s.stealthMode,
+                autoCheckUpdate = s.autoCheckUpdate,
             )
         )
     }

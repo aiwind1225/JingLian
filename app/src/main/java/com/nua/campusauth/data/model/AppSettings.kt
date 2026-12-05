@@ -13,4 +13,5 @@ data class AppSettings(
     val restoreWifiSsid: String = "",             // 恢复 Wi-Fi 后指定连接的 SSID（可选）
     val campusSsid: String = "NUA-@f-Young",      // 校园网 SSID（用于主动回连）
     val stealthMode: Boolean = false,             // 无感模式：通知降至最低，不常驻状态栏（有被系统杀风险）
+    val autoCheckUpdate: Boolean = true,          // 启动时每日静默检查一次 GitHub Releases 新版本
 )

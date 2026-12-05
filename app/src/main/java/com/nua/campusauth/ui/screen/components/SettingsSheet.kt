@@ -83,7 +83,9 @@ fun SettingsSheet(
     onOpenPrivacy: () -> Unit,
     onOpenAboutSponsor: () -> Unit,
     onOpenRestore: () -> Unit,
-    // 手动检查更新
+    // 自动与手动检查更新
+    autoCheckUpdate: Boolean,
+    onAutoCheckUpdateChange: (Boolean) -> Unit,
     updateState: UpdateCheckState,
     onCheckUpdate: () -> Unit,
     // 无感模式
@@ -275,23 +277,23 @@ fun SettingsSheet(
                 },
             )
             val updateDesc = when (updateState) {
-                UpdateCheckState.Idle -> "当前 v$versionName · 点击手动检查新版本"
+                UpdateCheckState.Idle -> "当前 v$versionName · 点击立即检查新版本"
                 UpdateCheckState.Checking -> "正在检查更新…"
                 UpdateCheckState.Reserved -> "已预留（github.com/${AppMeta.AUTHOR_ID}），配置仓库后可用"
                 is UpdateCheckState.UpToDate -> "已是最新版本 v${updateState.currentVersion}"
-                is UpdateCheckState.Available -> "发现新版本 v${updateState.latestVersion} · 点击前往下载"
+                is UpdateCheckState.Available -> "发现新版本 v${updateState.latestVersion} · 点击应用内更新"
                 is UpdateCheckState.Error -> updateState.message
             }
             EntryRow(
                 title = "检查更新",
                 desc = updateDesc,
-                onClick = {
-                    if (updateState is UpdateCheckState.Available) {
-                        openExternalUrl(context, updateState.releaseUrl)
-                    } else {
-                        onCheckUpdate()
-                    }
-                },
+                onClick = onCheckUpdate,
+            )
+            SwitchRow(
+                title = "自动检查更新",
+                desc = "开启后每日启动时静默检测一次新版本并弹窗提醒",
+                checked = autoCheckUpdate,
+                onCheckedChange = onAutoCheckUpdateChange,
             )
 
             DividerLine()
