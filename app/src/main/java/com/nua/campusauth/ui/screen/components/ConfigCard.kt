@@ -14,6 +14,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,8 +46,13 @@ fun ConfigCard(
     forceExpand: Boolean = false,
 ) {
     val colors = CampusTheme.colors
-    var editing by remember(forceExpand) { mutableStateOf(account.isBlank() || forceExpand) }
+    // 不把 forceExpand 作为 remember 的 key，避免输入首字符时 forceExpand 从 true 变 false 导致编辑区自动收起
+    var editing by remember { mutableStateOf(account.isBlank() || forceExpand) }
     var passwordVisible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(forceExpand) {
+        if (forceExpand) editing = true
+    }
 
     if (!editing && account.isNotBlank()) {
         // 折叠单行摘要：认证账号 + 大字内容 + 右侧「修改」
@@ -91,7 +97,8 @@ fun ConfigCard(
                 onValueChange = onAccountChange,
                 label = { Text("学号") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                // 学号支持字母开头（如 B...），改用 Ascii 键盘
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                 colors = outlineFieldColors(colors),
                 modifier = Modifier.fillMaxWidth(),
             )
