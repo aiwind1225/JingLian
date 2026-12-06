@@ -82,6 +82,7 @@ fun SettingsSheet(
     // 二级页入口
     onOpenKeepAlive: () -> Unit,
     onOpenShizukuGuide: () -> Unit,
+    onOpenProtocolProbe: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenAboutSponsor: () -> Unit,
     onOpenRestore: () -> Unit,
@@ -193,6 +194,12 @@ fun SettingsSheet(
             TextButton(onClick = onSaveConfig) {
                 Text("保存网关配置", color = colors.onBackground)
             }
+            Spacer(modifier = Modifier.height(4.dp))
+            EntryRow(
+                title = "适配其他学校 · 协议探测",
+                desc = "内置浏览器探测陌生校园网认证协议并导出脱敏报告",
+                onClick = onOpenProtocolProbe,
+            )
 
             DividerLine()
 

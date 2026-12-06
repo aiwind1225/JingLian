@@ -45,6 +45,7 @@ import com.nua.campusauth.ui.screen.components.HelpTopic
 import com.nua.campusauth.ui.screen.components.KeepAliveSheet
 import com.nua.campusauth.ui.screen.components.LogCard
 import com.nua.campusauth.ui.screen.components.PrivacySheet
+import com.nua.campusauth.ui.screen.components.ProtocolProbeDialog
 import com.nua.campusauth.ui.screen.components.RestoreConfirmSheet
 import com.nua.campusauth.ui.screen.components.SettingsSheet
 import com.nua.campusauth.ui.screen.components.ShizukuGuideSheet
@@ -74,6 +75,7 @@ fun HomeScreen(
     var privacyOpen by remember { mutableStateOf(false) }
     var aboutOpen by remember { mutableStateOf(false) }
     var restoreOpen by remember { mutableStateOf(false) }
+    var protocolProbeOpen by remember { mutableStateOf(false) }
     // 渐进式说明：当前打开的问号主题（null = 未打开）
     var helpTopic by remember { mutableStateOf<HelpTopic?>(null) }
 
@@ -109,6 +111,14 @@ fun HomeScreen(
         VpnMode.AUTO
     } else {
         VpnMode.NOTIFY
+    }
+
+    if (protocolProbeOpen) {
+        ProtocolProbeDialog(
+            show = true,
+            onDismiss = { protocolProbeOpen = false },
+        )
+        return
     }
 
     Scaffold(
@@ -181,6 +191,7 @@ fun HomeScreen(
                 onSave = viewModel::saveConfig,
                 // 首次引导完成后账号为空 → 强制展开，引导完成首次认证测试
                 forceExpand = state.account.isBlank(),
+                onOpenProtocolProbe = { protocolProbeOpen = true },
             )
 
             Divider()
@@ -255,6 +266,10 @@ fun HomeScreen(
         onOpenShizukuGuide = {
             settingsOpen = false
             shizukuGuideOpen = true
+        },
+        onOpenProtocolProbe = {
+            settingsOpen = false
+            protocolProbeOpen = true
         },
         onOpenPrivacy = {
             settingsOpen = false

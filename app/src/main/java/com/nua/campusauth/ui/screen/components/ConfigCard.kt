@@ -53,6 +53,7 @@ fun ConfigCard(
     onSave: () -> Unit,
     // 首次引导完成后强制展开，引导用户完成首次认证测试
     forceExpand: Boolean = false,
+    onOpenProtocolProbe: () -> Unit = {},
 ) {
     val colors = CampusTheme.colors
     val profile = SchoolProfiles.default
@@ -195,6 +196,22 @@ fun ConfigCard(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                     colors = outlineFieldColors(colors),
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenProtocolProbe() }
+                    .padding(vertical = 4.dp),
+            ) {
+                Text(
+                    text = "非南艺或连不上？适配其他学校 · 协议探测 →",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.secondary,
                 )
             }
 

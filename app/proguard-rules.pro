@@ -58,6 +58,13 @@
 # 但 data class 的 copy/component 方法若被 R8 内联可能影响，保守保留。
 -keep class com.nua.campusauth.data.model.** { *; }
 
-# ---------- 保留注解与泛型签名（Binder/Parcelable 需要） ----------
+# ---------- 保留注解与泛型签名（Binder/Parcelable/WebView JS Bridge 需要） ----------
+-keepattributes *Annotation*, JavascriptInterface
 -keepattributes RuntimeVisibleAnnotations
 -keepattributes RuntimeInvisibleAnnotations
+
+# ---------- WebView JS 桥接（防止 R8 在 Release 包中混淆/裁剪协议探测回调） ----------
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.nua.campusauth.probe.ProbeJsBridge { *; }
