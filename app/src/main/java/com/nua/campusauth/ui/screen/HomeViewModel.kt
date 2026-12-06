@@ -64,6 +64,7 @@ data class HomeUiState(
     val jsVersion: String = SchoolProfiles.default.jsVersion,
     val terminalType: String = SchoolProfiles.default.terminalType,
     val schoolId: String = SchoolProfiles.default.schoolId,
+    val srunAcId: String = SchoolProfiles.default.srunAcId,
     // 应用内更新检查、推送弹窗与下载安装状态
     val autoCheckUpdate: Boolean = true,
     val updateCheckState: UpdateCheckState = UpdateCheckState.Idle,
@@ -120,6 +121,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 jsVersion = saved.jsVersion,
                 terminalType = saved.terminalType,
                 schoolId = saved.schoolId,
+                srunAcId = saved.srunAcId,
                 stealthMode = settings.stealthMode,
                 autoCheckUpdate = settings.autoCheckUpdate,
                 themeMode = app.themeStore.load(),
@@ -257,15 +259,61 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onAccountChange(value: String) = _uiState.update { it.copy(account = value) }
 
+    fun onSchoolChange(schoolId: String) {
+        val nextProfile = SchoolProfiles.byId(schoolId)
+        _uiState.update { state ->
+            val oldProfile = SchoolProfiles.byId(state.schoolId)
+            val matchedCarrier = nextProfile.matchIspByCarrier(state.carrier)?.suffix
+            val nextCarrier = matchedCarrier ?: (
+                nextProfile.ispOptions.firstOrNull { it.id == nextProfile.defaultIspId }?.suffix
+                    ?: nextProfile.ispOptions.firstOrNull()?.suffix.orEmpty()
+                )
+            val nextSsid = if (nextProfile.ssidPrefixes.isNotEmpty()) {
+                // 如浙传（教学楼 CUZ-STU + 各宿舍 CUZ-楼号-寝室）：不强行锁定为教学楼 SSID；
+                // 若当前填的就是本校 SSID 则保留，否则置空交给用户选填宿舍 Wi-Fi 或自动按 CUZ- 识别。
+                if (nextProfile.matchesSsid(state.campusSsid)) state.campusSsid else ""
+            } else {
+                val shouldSyncSsid = state.campusSsid.isBlank() ||
+                    oldProfile.matchesSsid(state.campusSsid) ||
+                    oldProfile.presetSsids.any { it.equals(state.campusSsid, ignoreCase = true) }
+                if (shouldSyncSsid) {
+                    nextProfile.defaultSsidForCarrier(nextCarrier)
+                } else {
+                    state.campusSsid
+                }
+            }
+            state.copy(
+                schoolId = nextProfile.schoolId,
+                carrier = nextCarrier,
+                campusSsid = nextSsid,
+                gatewayHost = nextProfile.gatewayHost,
+                gatewayPort = nextProfile.gatewayPort,
+                loginPath = nextProfile.loginPath,
+                referer = nextProfile.referer,
+                callback = nextProfile.callback,
+                accountPrefix = nextProfile.accountPrefix,
+                wlanAcName = nextProfile.wlanAcName,
+                jsVersion = nextProfile.jsVersion,
+                terminalType = nextProfile.terminalType,
+                srunAcId = nextProfile.srunAcId,
+            )
+        }
+    }
+
     fun onCarrierChange(value: String) {
         _uiState.update { state ->
-            val presets = SchoolProfiles.default.presetSsids
-            val shouldSyncSsid = state.campusSsid.isBlank() ||
-                presets.any { it.equals(state.campusSsid, ignoreCase = true) }
-            val nextSsid = if (shouldSyncSsid) {
-                SchoolProfiles.default.defaultSsidForCarrier(value)
-            } else {
+            val profile = SchoolProfiles.byId(state.schoolId)
+            val nextSsid = if (profile.ssidPrefixes.isNotEmpty()) {
+                // 多前缀学校（如浙传各宿舍共用运营商）切运营商时不覆写已填宿舍 SSID
                 state.campusSsid
+            } else {
+                val shouldSyncSsid = state.campusSsid.isBlank() ||
+                    profile.presetSsids.any { it.equals(state.campusSsid, ignoreCase = true) }
+                if (shouldSyncSsid) {
+                    profile.defaultSsidForCarrier(value)
+                } else {
+                    state.campusSsid
+                }
             }
             state.copy(carrier = value, campusSsid = nextSsid)
         }
@@ -281,6 +329,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun onCallbackChange(value: String) = _uiState.update { it.copy(callback = value) }
     fun onAccountPrefixChange(value: String) = _uiState.update { it.copy(accountPrefix = value) }
     fun onWlanAcNameChange(value: String) = _uiState.update { it.copy(wlanAcName = value) }
+    fun onSrunAcIdChange(value: String) = _uiState.update { it.copy(srunAcId = value) }
+
+    fun resetGatewayToSchoolDefaults() {
+        val currentSchoolId = _uiState.value.schoolId
+        onSchoolChange(currentSchoolId)
+        MonitorState.addLog("恢复默认参数", "已重置为${SchoolProfiles.byId(currentSchoolId).schoolName}默认网关参数")
+    }
 
     /** 切换外观主题（跟随系统/浅色/深色） */
     fun onThemeModeChange(mode: ThemeMode) {
@@ -310,6 +365,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     jsVersion = config.jsVersion,
                     terminalType = config.terminalType,
                     schoolId = config.schoolId,
+                    srunAcId = config.srunAcId,
                 )
             }
             MonitorState.addLog("导入配置", "已导入网关配置")
@@ -334,6 +390,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         jsVersion = jsVersion,
         terminalType = terminalType,
         schoolId = schoolId,
+        srunAcId = srunAcId,
     )
 
     fun onCampusSsidChange(value: String) {

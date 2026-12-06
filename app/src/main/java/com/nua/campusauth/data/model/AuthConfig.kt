@@ -23,14 +23,20 @@ data class AuthConfig(
     val jsVersion: String = SchoolProfiles.default.jsVersion,            // 网关 JS 版本标识（4.2.1）
     val terminalType: String = SchoolProfiles.default.terminalType,      // 终端类型（2=移动端）
     val schoolId: String = SchoolProfiles.default.schoolId,              // 所属高校模板 ID
+    val srunAcId: String = SchoolProfiles.default.srunAcId,              // 深澜认证 ac_id（如 12）
 ) {
-    /** 完整网关基地址，如 http://10.255.255.2:801 */
-    val gatewayBase: String get() = "http://$gatewayHost:$gatewayPort"
+    /** 完整网关基地址，如 http://10.255.255.2:801（80 端口省略 :80） */
+    val gatewayBase: String
+        get() = if (gatewayPort.trim() == "80" || gatewayPort.isBlank()) {
+            "http://$gatewayHost"
+        } else {
+            "http://$gatewayHost:$gatewayPort"
+        }
 
     /** 规范化后的后缀（确保非空后缀带 @，兼容旧版 "njxy" 与新版 "@njxy"） */
     val normalizedSuffix: String get() = SchoolProfiles.normalizeSuffix(carrier)
 
-    /** 完整拼接后的 user_account（如 ",1,B260000000@cmcc"） */
+    /** 完整拼接后的 user_account（Dr.COM 如 ",1,B260000000@cmcc"，Srun 如 "264901131@cmcc"） */
     val fullUserAccount: String get() = "$accountPrefix${account.trim()}$normalizedSuffix"
 
     /** 界面展示用账号摘要（如 "B260000000 · @cmcc"，无后缀时仅显示学号） */
@@ -56,22 +62,27 @@ data class AuthConfig(
         put("jsVersion", jsVersion)
         put("terminalType", terminalType)
         put("schoolId", schoolId)
+        put("srunAcId", srunAcId)
     }.toString()
 
     /** 构建严格 URL 编码后的登录请求 URL */
-    fun buildLoginHttpUrl(localIp: String, profile: SchoolProfile = SchoolProfiles.default): HttpUrl =
+    fun buildLoginHttpUrl(localIp: String, profile: SchoolProfile = SchoolProfiles.byId(schoolId)): HttpUrl =
         DrComClient.buildLoginHttpUrl(this, localIp, profile)
 
-    fun buildLoginUrl(localIp: String, profile: SchoolProfile = SchoolProfiles.default): String =
+    fun buildLoginUrl(localIp: String, profile: SchoolProfile = SchoolProfiles.byId(schoolId)): String =
         buildLoginHttpUrl(localIp, profile).toString()
 
     companion object {
-        /** 从 JSON 字符串解析配置（导入），缺失字段使用默认模板兜底，兼容旧格式 */
+        /** 从 JSON 字符串解析配置（导入），缺失字段使用所属学校默认模板兜底，兼容旧格式 */
         fun fromJson(json: String): AuthConfig {
-            val def = SchoolProfiles.default
             return try {
                 val obj = JSONObject(json)
-                val rawCarrier = if (obj.has("carrier")) obj.optString("carrier", "") else "@njxy"
+                val parsedSchoolId = obj.optString("schoolId", SchoolProfiles.default.schoolId)
+                val def = SchoolProfiles.byId(parsedSchoolId)
+                val defaultSuffix = def.ispOptions.firstOrNull { it.id == def.defaultIspId }?.suffix
+                    ?: def.ispOptions.firstOrNull()?.suffix
+                    ?: "@njxy"
+                val rawCarrier = if (obj.has("carrier")) obj.optString("carrier", "") else defaultSuffix
                 AuthConfig(
                     account = obj.optString("account", ""),
                     carrier = SchoolProfiles.normalizeSuffix(rawCarrier),
@@ -85,7 +96,8 @@ data class AuthConfig(
                     wlanAcName = obj.optString("wlanAcName", def.wlanAcName),
                     jsVersion = obj.optString("jsVersion", def.jsVersion),
                     terminalType = obj.optString("terminalType", def.terminalType),
-                    schoolId = obj.optString("schoolId", def.schoolId),
+                    schoolId = def.schoolId,
+                    srunAcId = obj.optString("srunAcId", def.srunAcId),
                 )
             } catch (e: Exception) {
                 throw IllegalArgumentException("配置 JSON 解析失败：${e.message}")

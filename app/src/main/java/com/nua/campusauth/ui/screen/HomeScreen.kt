@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nua.campusauth.AppMeta
 import com.nua.campusauth.data.model.VpnMode
+import com.nua.campusauth.data.profile.SchoolProfiles
 import com.nua.campusauth.ui.screen.components.AboutSponsorSheet
 import com.nua.campusauth.ui.screen.components.ConfigCard
 import com.nua.campusauth.ui.screen.components.FeatureHelpSheet
@@ -142,10 +143,17 @@ fun HomeScreen(
             }
 
             // Hero 状态区
+            val activeProfile = SchoolProfiles.byId(state.schoolId)
+            val statusDisplaySsid = connectedSsid
+                ?: state.campusSsid.ifBlank {
+                    activeProfile.defaultDisplaySsid.ifBlank {
+                        activeProfile.defaultSsidForCarrier(state.carrier)
+                    }
+                }
             StatusCard(
                 statusText = status,
                 localIp = localIp,
-                campusSsid = connectedSsid ?: state.campusSsid,
+                campusSsid = statusDisplaySsid,
                 statusColor = statusColor,
                 authenticating = authenticating,
                 onLoginClick = viewModel::login,
@@ -182,6 +190,10 @@ fun HomeScreen(
 
             // 账号区（折叠摘要/展开填写）
             ConfigCard(
+                schoolId = state.schoolId,
+                onSchoolChange = viewModel::onSchoolChange,
+                campusSsid = state.campusSsid,
+                onCampusSsidChange = viewModel::onCampusSsidChange,
                 account = state.account,
                 carrier = state.carrier,
                 password = state.password,
@@ -238,6 +250,7 @@ fun HomeScreen(
     SettingsSheet(
         show = settingsOpen,
         onDismiss = { settingsOpen = false },
+        schoolId = state.schoolId,
         campusSsid = state.campusSsid,
         gatewayHost = state.gatewayHost,
         gatewayPort = state.gatewayPort,
@@ -246,6 +259,7 @@ fun HomeScreen(
         callback = state.callback,
         accountPrefix = state.accountPrefix,
         wlanAcName = state.wlanAcName,
+        srunAcId = state.srunAcId,
         onCampusSsidChange = viewModel::onCampusSsidChange,
         onGatewayHostChange = viewModel::onGatewayHostChange,
         onGatewayPortChange = viewModel::onGatewayPortChange,
@@ -254,6 +268,8 @@ fun HomeScreen(
         onCallbackChange = viewModel::onCallbackChange,
         onAccountPrefixChange = viewModel::onAccountPrefixChange,
         onWlanAcNameChange = viewModel::onWlanAcNameChange,
+        onSrunAcIdChange = viewModel::onSrunAcIdChange,
+        onResetSchoolDefaults = viewModel::resetGatewayToSchoolDefaults,
         onSaveConfig = viewModel::saveConfig,
         onExportJson = viewModel::exportConfigJson,
         onImportJson = viewModel::importConfigJson,

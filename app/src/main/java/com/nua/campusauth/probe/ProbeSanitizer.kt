@@ -154,7 +154,10 @@ class ProbeSanitizer {
             java.net.URLDecoder.decode(rawVal, "UTF-8")
         }.getOrDefault(rawVal)
 
-        if (key.equals("user_account", ignoreCase = true) || key.equals("DDDDD", ignoreCase = true)) {
+        if (key.equals("user_account", ignoreCase = true) ||
+            key.equals("DDDDD", ignoreCase = true) ||
+            key.equals("username", ignoreCase = true)
+        ) {
             val prefixMatch = Regex("^(,[0-9]+,)(.*)$").find(decoded)
             val prefix = prefixMatch?.groupValues?.get(1).orEmpty()
             val rest = prefixMatch?.groupValues?.get(2) ?: decoded

@@ -29,10 +29,14 @@ class AuthConfigStore(context: Context) {
     }
 
     fun load(): AuthConfig {
-        val def = SchoolProfiles.default
+        val savedSchoolId = prefs.getString(KEY_SCHOOL_ID, SchoolProfiles.default.schoolId)
+        val def = SchoolProfiles.byId(savedSchoolId)
+        val defaultSuffix = def.ispOptions.firstOrNull { it.id == def.defaultIspId }?.suffix
+            ?: def.ispOptions.firstOrNull()?.suffix
+            ?: "@njxy"
         // 向下兼容：旧版保存过 "njxy"（不带 @）或未保存过时，均迁移规范为 "@njxy"；
         // 若用户明确保存过空串 ""（无后缀），则保留 ""。
-        val rawCarrier = prefs.getString(KEY_CARRIER, "@njxy") ?: "@njxy"
+        val rawCarrier = prefs.getString(KEY_CARRIER, defaultSuffix) ?: defaultSuffix
         return AuthConfig(
             account = prefs.getString(KEY_ACCOUNT, "") ?: "",
             carrier = SchoolProfiles.normalizeSuffix(rawCarrier),
@@ -46,7 +50,8 @@ class AuthConfigStore(context: Context) {
             wlanAcName = prefs.getString(KEY_WLAN_AC_NAME, def.wlanAcName) ?: def.wlanAcName,
             jsVersion = prefs.getString(KEY_JS_VERSION, def.jsVersion) ?: def.jsVersion,
             terminalType = prefs.getString(KEY_TERMINAL_TYPE, def.terminalType) ?: def.terminalType,
-            schoolId = prefs.getString(KEY_SCHOOL_ID, def.schoolId) ?: def.schoolId,
+            schoolId = def.schoolId,
+            srunAcId = prefs.getString(KEY_SRUN_AC_ID, def.srunAcId) ?: def.srunAcId,
         )
     }
 
@@ -65,6 +70,7 @@ class AuthConfigStore(context: Context) {
             .putString(KEY_JS_VERSION, config.jsVersion)
             .putString(KEY_TERMINAL_TYPE, config.terminalType)
             .putString(KEY_SCHOOL_ID, config.schoolId)
+            .putString(KEY_SRUN_AC_ID, config.srunAcId)
             .apply()
     }
 
@@ -82,5 +88,6 @@ class AuthConfigStore(context: Context) {
         private const val KEY_JS_VERSION = "js_version"
         private const val KEY_TERMINAL_TYPE = "terminal_type"
         private const val KEY_SCHOOL_ID = "school_id"
+        private const val KEY_SRUN_AC_ID = "srun_ac_id"
     }
 }

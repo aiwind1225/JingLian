@@ -3,10 +3,12 @@ package com.nua.campusauth.data
 import android.content.Context
 import com.nua.campusauth.data.model.AuthConfig
 import com.nua.campusauth.data.model.AuthResult
+import com.nua.campusauth.data.profile.AuthProtocol
 import com.nua.campusauth.data.profile.SchoolProfile
 import com.nua.campusauth.data.profile.SchoolProfiles
 import com.nua.campusauth.network.DrComClient
 import com.nua.campusauth.network.NetworkBinder
+import com.nua.campusauth.network.SrunClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -18,12 +20,11 @@ import java.util.concurrent.TimeUnit
 /**
  * 核心认证引擎。
  * - 强制把认证请求绑定在 Wi-Fi 网卡上（socketFactory），无需关闭移动数据。
- * - 动态提取本机 IPv4（LinkProperties 主路径 + 网关探测页兜底）。
- * - 所有参数与成功/熔断判定规则统一从 [SchoolProfile] 读取。
+ * - 动态提取本机 IPv4（LinkProperties 主路径 + Dr.COM 网关探测页兜底）。
+ * - 按 [SchoolProfile.protocol] 自动路由到 Dr.COM 或深澜（Srun）协议客户端。
  */
 class CampusAuthRepository(
     private val context: Context,
-    private val profile: SchoolProfile = SchoolProfiles.default,
 ) {
 
     /** 日志回调：(动作, 详情) */
@@ -33,11 +34,12 @@ class CampusAuthRepository(
 
     /**
      * 执行一次认证。返回结果含网关 msg 原文。
-     * @param config 认证配置（账号/密码/网关等）
+     * @param config 认证配置（账号/密码/网关/所属学校模板等）
      * @param log 日志回调
      */
     suspend fun authenticate(config: AuthConfig, log: LogCallback): AuthResult =
         withContext(Dispatchers.IO) {
+            val profile = SchoolProfiles.byId(config.schoolId)
 
             // 1. 拿到 Wi-Fi 对应的 Network 对象，强制请求走 Wi-Fi 网卡
             val wifiNetwork = NetworkBinder.getWifiNetwork(context)
@@ -58,65 +60,86 @@ class CampusAuthRepository(
             var localIp = NetworkBinder.getIpv4(context, wifiNetwork)
             if (localIp != null) {
                 log.onLog("获取 IP", "从链路属性获取到本机 IPv4：$localIp")
-            } else {
+            } else if (profile.protocol == AuthProtocol.DRCOM_EPORTAL) {
                 log.onLog("获取 IP", "链路属性未取到 IPv4，尝试网关页面兜底")
-                localIp = fetchIpFromGateway(client, config, log)
+                localIp = fetchIpFromGateway(client, config, profile, log)
             }
             if (localIp == null) {
                 log.onLog("认证中止", "无法获取本机 IPv4")
                 return@withContext AuthResult(false, "无法获取本机 IPv4")
             }
 
-            // 3. 通过 HttpUrl.Builder 严格 URL 编码拼装全部 Query 参数
-            val url = DrComClient.buildLoginHttpUrl(config, localIp, profile)
-            log.onLog("发送认证", "目标网关：${config.gatewayBase}")
-
-            // 4. 快速重试：凭证错误立即熔断，仅网络异常才重试
-            //    退避序列 0 / 150 / 300 / 600 / 1000 ms，最坏情况 2 秒内打满 5 次
-            val retryDelays = longArrayOf(0L, 150L, 300L, 600L, 1000L)
-            var lastNetworkError: String? = null
-            for (attempt in retryDelays.indices) {
-                if (attempt > 0) {
-                    log.onLog("快速重试", "第 ${attempt + 1} 次尝试")
-                    delay(retryDelays[attempt])
-                }
-                try {
-                    val request = Request.Builder()
-                        .url(url)
-                        .header("Referer", config.referer.ifBlank { profile.referer })
-                        .get()
-                        .build()
-                    val response = client.newCall(request).execute()
-                    val body = response.body?.string().orEmpty()
-                    response.close()
-
-                    log.onLog("网关响应", body.take(200))
-                    val result = DrComClient.parseJsonp(body, profile)
-
-                    when {
-                        result.credentialError -> {
-                            // 凭证错误：立即停止，禁止重试，防止 LDAP 锁号
-                            log.onLog("凭证错误·已停止", result.message)
-                            return@withContext result
-                        }
-                        result.success -> {
-                            log.onLog("认证成功", result.displayMessage)
-                            return@withContext result
-                        }
-                        else -> {
-                            // 其他业务失败（result=0 但非凭证错误），也不重试
-                            log.onLog("认证失败", result.message)
-                            return@withContext result
-                        }
-                    }
-                } catch (e: IOException) {
-                    lastNetworkError = e.message ?: "网络异常"
-                    log.onLog("网络异常", "第 ${attempt + 1} 次：$lastNetworkError")
-                }
+            // 3. 按高校协议类型分派认证执行器
+            if (profile.protocol == AuthProtocol.SRUN) {
+                return@withContext SrunClient.authenticate(
+                    client = client,
+                    config = config,
+                    localIp = localIp,
+                    profile = profile,
+                    log = log,
+                )
             }
 
-            AuthResult(false, "网络异常（已重试）：$lastNetworkError")
+            authenticateDrCom(client, config, localIp, profile, log)
         }
+
+    private suspend fun authenticateDrCom(
+        client: OkHttpClient,
+        config: AuthConfig,
+        localIp: String,
+        profile: SchoolProfile,
+        log: LogCallback,
+    ): AuthResult {
+        // 通过 HttpUrl.Builder 严格 URL 编码拼装全部 Query 参数
+        val url = DrComClient.buildLoginHttpUrl(config, localIp, profile)
+        log.onLog("发送认证", "目标网关：${config.gatewayBase}")
+
+        // 快速重试：凭证错误立即熔断，仅网络异常才重试
+        // 退避序列 0 / 150 / 300 / 600 / 1000 ms，最坏情况 2 秒内打满 5 次
+        val retryDelays = longArrayOf(0L, 150L, 300L, 600L, 1000L)
+        var lastNetworkError: String? = null
+        for (attempt in retryDelays.indices) {
+            if (attempt > 0) {
+                log.onLog("快速重试", "第 ${attempt + 1} 次尝试")
+                delay(retryDelays[attempt])
+            }
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("Referer", config.referer.ifBlank { profile.referer })
+                    .get()
+                    .build()
+                val response = client.newCall(request).execute()
+                val body = response.body?.string().orEmpty()
+                response.close()
+
+                log.onLog("网关响应", body.take(200))
+                val result = DrComClient.parseJsonp(body, profile)
+
+                when {
+                    result.credentialError -> {
+                        // 凭证错误：立即停止，禁止重试，防止 LDAP 锁号
+                        log.onLog("凭证错误·已停止", result.message)
+                        return result
+                    }
+                    result.success -> {
+                        log.onLog("认证成功", result.displayMessage)
+                        return result
+                    }
+                    else -> {
+                        // 其他业务失败（result=0 但非凭证错误），也不重试
+                        log.onLog("认证失败", result.message)
+                        return result
+                    }
+                }
+            } catch (e: IOException) {
+                lastNetworkError = e.message ?: "网络异常"
+                log.onLog("网络异常", "第 ${attempt + 1} 次：$lastNetworkError")
+            }
+        }
+
+        return AuthResult(false, "网络异常（已重试）：$lastNetworkError")
+    }
 
     /**
      * 兜底：从网关探测页（默认 /a79.htm）提取 v46ip='10.x.x.x'。
@@ -125,6 +148,7 @@ class CampusAuthRepository(
     private fun fetchIpFromGateway(
         client: OkHttpClient,
         config: AuthConfig,
+        profile: SchoolProfile,
         log: LogCallback,
     ): String? {
         return try {

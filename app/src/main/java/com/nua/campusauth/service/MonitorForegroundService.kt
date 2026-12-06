@@ -327,11 +327,18 @@ class MonitorForegroundService : Service() {
         if (authRetryCount >= MAX_AUTH_RETRY) return
         if (System.currentTimeMillis() - lastAuthAttemptAt < AUTH_RETRY_MS) return
 
-        // 4) 网关可达性探测：不可达就判定为非校园网，不再打扰
+        // 4) 网关可达性探测：不可达时再核对一次已知校园网 SSID（覆盖分校区网关 IP 不同的情况）
         if (!isGatewayReachable(network)) {
-            nonCampusNetworks.add(network)
-            MonitorState.addLog("轮询兜底", "网关不可达，判定为非校园网，跳过认证")
-            return
+            val config = loadConfig()
+            val profile = SchoolProfiles.byId(config.schoolId)
+            val liveSsid = MonitorState.connectedSsid.value ?: resolveCurrentWifiSsid(network)
+            val isKnownCampus = profile.matchesSsid(liveSsid) ||
+                loadSettings().campusSsid.let { it.isNotBlank() && it.equals(liveSsid, ignoreCase = true) }
+            if (!isKnownCampus) {
+                nonCampusNetworks.add(network)
+                MonitorState.addLog("轮询兜底", "网关不可达，判定为非校园网，跳过认证")
+                return
+            }
         }
 
         authRetryCount++
@@ -489,20 +496,14 @@ class MonitorForegroundService : Service() {
         wifiWasOnBeforeVpn = wifiNet != null
         if (wifiWasOnBeforeVpn) {
             val detectedSsid = resolveCurrentWifiSsid(wifiNet)
-            val targetSsid = detectedSsid
                 ?.takeIf { it.isNotBlank() }
-                ?: resolveFallbackSsid(settings, loadConfig())
-            if (targetSsid.isNotBlank()) {
-                lastConnectedSsid = targetSsid
-                settingsStore().setLastConnectedSsid(targetSsid)
-                MonitorState.addLog(
-                    "VPN 断网",
-                    if (detectedSsid != null) {
-                        "已记录断网前 Wi-Fi：$targetSsid"
-                    } else {
-                        "未获取到当前 SSID，回退记录：$targetSsid"
-                    },
-                )
+            if (detectedSsid != null) {
+                lastConnectedSsid = detectedSsid
+                settingsStore().setLastConnectedSsid(detectedSsid)
+                MonitorState.addLog("VPN 断网", "已记录断网前 Wi-Fi：$detectedSsid")
+            } else {
+                // 不把预设兜底名写进记忆，避免把教学楼等默认名当成真实宿舍 Wi-Fi 覆写记忆
+                MonitorState.addLog("VPN 断网", "未获取到当前 SSID，稍后将自动识别附近校园网")
             }
         }
 
@@ -623,32 +624,94 @@ class MonitorForegroundService : Service() {
     private fun scheduleWifiReconnect(reason: String) {
         val settings = loadSettings()
         if (!isAutoVpnModeAvailable(settings)) return
-        val targetSsid = lastConnectedSsid
-            .ifBlank { settingsStore().getLastConnectedSsid() }
-            .ifBlank { resolveFallbackSsid(settings, loadConfig()) }
-        if (targetSsid.isBlank()) return
+        val config = loadConfig()
+        val hasAnyCandidate = settings.campusSsid.isNotBlank() ||
+            lastConnectedSsid.isNotBlank() ||
+            settingsStore().getLastConnectedSsid().isNotBlank() ||
+            SchoolProfiles.byId(config.schoolId).let { it.presetSsids.isNotEmpty() || it.ssidPrefixes.isNotEmpty() }
+        if (!hasAnyCandidate) return
         // VPN 开启时不要回连 Wi-Fi（避免刚断又连）
         if (vpnActive) return
 
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
-            // 最多重试 2 次，间隔 4 秒
+            // 最多重试 2 次：优先从当前周围扫描到的已知校园网中选（兼容教学楼与不同宿舍动态切换）
             repeat(2) { attempt ->
-                delay(if (attempt == 0) 2500 else 4000)  // 首次 2.5s，第二次 4s
-                if (currentWifiNetwork != null || vpnActive) return@launch  // 已连上或 VPN 又开了，停止
+                if (attempt == 0) {
+                    ShizukuHelper.startWifiScan()
+                }
+                delay(if (attempt == 0) 2500 else 4000)
+                if (currentWifiNetwork != null || vpnActive) return@launch
+
+                val latestSettings = loadSettings()
+                val latestConfig = loadConfig()
+                val target = resolveReconnectTarget(latestSettings, latestConfig)
+                    ?: return@launch
                 MonitorState.addLog(
                     "主动回连",
-                    "$reason：第 ${attempt + 1} 次尝试连接 $targetSsid"
+                    "$reason：第 ${attempt + 1} 次尝试连接 ${target.first}",
                 )
-                val ok = ShizukuHelper.connectWifi(targetSsid)
+                val ok = if (target.second) {
+                    ShizukuHelper.connectWifi(target.first)
+                } else {
+                    // 已保存且为 WPA2/WPA3 等加密网络时，不覆写为 open，触发系统扫描自动回连
+                    ShizukuHelper.startWifiScan()
+                }
                 MonitorState.addLog(
                     "主动回连",
-                    if (ok) "已发起连接 $targetSsid" else "连接 $targetSsid 失败"
+                    when {
+                        !target.second -> "检测到已保存加密网络 ${target.first}，已触发自动连接"
+                        ok -> "已发起连接 ${target.first}"
+                        else -> "连接 ${target.first} 失败"
+                    },
                 )
-                // 发起连接后等待系统完成，若仍未连上则下一轮重试
                 delay(1500)
             }
         }
+    }
+
+    /**
+     * 智能解析当前应回连的目标 `(ssid, isOpenOrUnencrypted)`：
+     * 1. 若扫描结果里存在候选网络（用户配置宿舍 > 最近记忆 > 手机已保存同校前缀网 > 教学楼/运营商默认），
+     *    优先选当前物理环境真的搜得到的那个，避免在宿舍误连教学楼 `CUZ-STU`。
+     * 2. 若扫描列表暂空，依次按 用户配置 > 最近记忆 > 已保存开放校园网 > 模板默认 回退。
+     */
+    private fun resolveReconnectTarget(settings: AppSettings, config: AuthConfig): Pair<String, Boolean>? {
+        val profile = SchoolProfiles.byId(config.schoolId)
+        val exactSeeds = buildList {
+            if (settings.campusSsid.isNotBlank()) add(settings.campusSsid.trim())
+            if (lastConnectedSsid.isNotBlank()) add(lastConnectedSsid.trim())
+            val stored = settingsStore().getLastConnectedSsid().trim()
+            if (stored.isNotBlank()) add(stored)
+            addAll(profile.presetSsids)
+        }.distinctBy { it.lowercase() }
+
+        val savedNetworks = ShizukuHelper.listMatchingSavedNetworks(exactSeeds, profile.ssidPrefixes)
+        val candidates = buildList {
+            addAll(exactSeeds)
+            savedNetworks.forEach { add(it.ssid) }
+        }.distinctBy { it.lowercase() }
+
+        if (candidates.isEmpty()) return null
+
+        val visibleSsids = ShizukuHelper.listVisibleSsids()
+        val chosenSsid = if (visibleSsids.isNotEmpty()) {
+            candidates.firstOrNull { cand ->
+                visibleSsids.any { it.equals(cand, ignoreCase = true) }
+            } ?: visibleSsids.firstOrNull { profile.matchesSsid(it) }
+        } else {
+            null
+        } ?: candidates.firstOrNull { cand ->
+            // 扫描为空时：优先用户明确配置或真实记忆，再选已保存的本校园网，最后模板默认
+            cand.equals(settings.campusSsid.trim(), ignoreCase = true) ||
+                cand.equals(lastConnectedSsid.trim(), ignoreCase = true) ||
+                savedNetworks.any { it.ssid.equals(cand, ignoreCase = true) }
+        } ?: resolveFallbackSsid(settings, config).ifBlank { null }
+            ?: return null
+
+        val savedInfo = savedNetworks.firstOrNull { it.ssid.equals(chosenSsid, ignoreCase = true) }
+        val isOpen = savedInfo?.isOpen ?: true
+        return chosenSsid to isOpen
     }
 
     private fun updateLiveWifiSsid(network: Network?) {
@@ -671,7 +734,7 @@ class MonitorForegroundService : Service() {
     }
 
     private fun resolveFallbackSsid(settings: AppSettings, config: AuthConfig): String {
-        val ispDefault = SchoolProfiles.default.defaultSsidForCarrier(config.carrier)
+        val ispDefault = SchoolProfiles.byId(config.schoolId).defaultSsidForCarrier(config.carrier)
         return settings.campusSsid.trim().ifBlank { ispDefault }
     }
 

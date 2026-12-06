@@ -247,6 +247,88 @@ object ShizukuHelper {
         return null
     }
 
+    /** 已保存 Wi-Fi 网络条目 */
+    data class SavedWifiNetwork(
+        val netId: Int,
+        val ssid: String,
+        val isOpen: Boolean,
+    )
+
+    /** 触发一次 Wi-Fi 扫描（供刚开 Wi-Fi 后快速发现附近宿舍/教学楼 AP） */
+    fun startWifiScan(): Boolean = exec("cmd wifi start-scan") != null
+
+    /**
+     * 获取当前扫描到的周围可见 Wi-Fi SSID（按信号强弱降序去重，零定位权限）。
+     */
+    fun listVisibleSsids(): List<String> {
+        val out = exec("cmd wifi list-scan-results") ?: return emptyList()
+        val scanRegex = Regex("""^\s*[0-9a-fA-F:]{17}\s+\d+\s+(-?\d+)\s+[0-9.]+\s+(.+?)\s+\[.*$""")
+        val hits = mutableListOf<Pair<Int, String>>()
+        for (line in out.lineSequence()) {
+            val m = scanRegex.find(line) ?: continue
+            val rssi = m.groupValues[1].toIntOrNull() ?: -100
+            val ssid = m.groupValues[2].trim().removeSurrounding("\"")
+            if (ssid.isBlank() || ssid.startsWith("<unknown", ignoreCase = true)) continue
+            hits.add(rssi to ssid)
+        }
+        return hits
+            .sortedByDescending { it.first }
+            .map { it.second }
+            .distinct()
+    }
+
+    /**
+     * 从 `cmd wifi list-networks` 查找匹配精确 SSID 列表或前缀列表（如 `CUZ-`）的
+     * 所有已保存网络，包含其安全类型（open/owe 还是加密网络）。
+     */
+    fun listMatchingSavedNetworks(
+        exactSsids: List<String>,
+        prefixes: List<String>,
+    ): List<SavedWifiNetwork> {
+        val out = exec("cmd wifi list-networks") ?: return emptyList()
+        val results = linkedMapOf<String, SavedWifiNetwork>()
+        val lineRegex = Regex("""^\s*(\d+)\s+(.+?)\s{2,}(\S+)\s*$""")
+        for (line in out.lineSequence()) {
+            val match = lineRegex.find(line)
+            val netId: Int
+            val ssid: String
+            val sec: String
+            if (match != null) {
+                netId = match.groupValues[1].toIntOrNull() ?: continue
+                ssid = match.groupValues[2].trim().removeSurrounding("\"")
+                sec = match.groupValues[3].trim().lowercase()
+            } else {
+                val idMatch = Regex("""^\s*(\d+)\s+(\S+)(?:\s+(\S+))?""").find(line) ?: continue
+                netId = idMatch.groupValues[1].toIntOrNull() ?: continue
+                ssid = idMatch.groupValues[2].trim().removeSurrounding("\"")
+                sec = idMatch.groupValues[3].trim().lowercase()
+            }
+            if (ssid.isEmpty()) continue
+            val hitExact = exactSsids.any { it.equals(ssid, ignoreCase = true) }
+            val hitPrefix = prefixes.any { p -> p.isNotBlank() && ssid.startsWith(p, ignoreCase = true) }
+            if (!hitExact && !hitPrefix) continue
+
+            val isOpen = sec.isEmpty() || sec == "open" || sec.startsWith("owe")
+            val key = ssid.lowercase()
+            val prev = results[key]
+            // 若同 SSID 同时存在 open 与 owe/psk 条目，保留最保守信息（有 open 则视为开放认证网）
+            if (prev == null || isOpen) {
+                results[key] = SavedWifiNetwork(netId = netId, ssid = ssid, isOpen = isOpen)
+            }
+        }
+        return results.values.toList()
+    }
+
+    /**
+     * 从 `cmd wifi list-networks` 查找匹配精确 SSID 列表或前缀列表（如 `CUZ-`）的
+     * 所有已保存网络，返回 `(networkId, ssid)` 列表。
+     */
+    fun findMatchingNetworkIds(
+        exactSsids: List<String>,
+        prefixes: List<String>,
+    ): List<Pair<Int, String>> =
+        listMatchingSavedNetworks(exactSsids, prefixes).map { it.netId to it.ssid }
+
     /**
      * 解析 `service call` 返回的 `Result: Parcel( 00000000 000000XX ... )`。
      * 第一个 8 位十六进制组是异常码（0=无异常），第二个是返回 int。

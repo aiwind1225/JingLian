@@ -2,6 +2,7 @@ package com.nua.campusauth.service
 
 import android.content.Context
 import com.nua.campusauth.CampusAuthApp
+import com.nua.campusauth.data.profile.SchoolProfile
 import com.nua.campusauth.data.profile.SchoolProfiles
 import com.nua.campusauth.shizuku.ShizukuHelper
 import kotlinx.coroutines.CoroutineScope
@@ -158,11 +159,12 @@ object CaptivePortalController {
             return
         }
 
+        val profile = loadActiveProfile(context)
         val campusSsids = loadCampusSsids(context)
-        if (campusSsids.isEmpty()) return
+        if (campusSsids.isEmpty() && profile.ssidPrefixes.isEmpty()) return
 
         val currentSsid = ShizukuHelper.getCurrentSsid()
-        val isCampus = currentSsid != null && campusSsids.any { it.equals(currentSsid, ignoreCase = true) }
+        val isCampus = isCampusSsid(currentSsid, campusSsids, profile)
 
         if (isCampus) {
             cancelRestore()
@@ -194,13 +196,14 @@ object CaptivePortalController {
             logUnsupportedOnce()
             return
         }
+        val profile = loadActiveProfile(context)
         val campusSsids = loadCampusSsids(context)
-        if (campusSsids.isEmpty()) {
+        if (campusSsids.isEmpty() && profile.ssidPrefixes.isEmpty()) {
             MonitorState.addLog("屏蔽弹窗", "$prefix（未配置校园网 SSID）")
             return
         }
         val currentSsid = ShizukuHelper.getCurrentSsid()
-        val isCampus = currentSsid != null && campusSsids.any { it.equals(currentSsid, ignoreCase = true) }
+        val isCampus = isCampusSsid(currentSsid, campusSsids, profile)
 
         if (isCampus) {
             val ok = ShizukuHelper.setCaptivePortalMode(0)
@@ -213,18 +216,35 @@ object CaptivePortalController {
         }
     }
 
+    private fun loadActiveProfile(context: Context): SchoolProfile {
+        val app = context.applicationContext as CampusAuthApp
+        val config = app.configStore.load()
+        return SchoolProfiles.byId(config.schoolId)
+    }
+
+    private fun isCampusSsid(
+        currentSsid: String?,
+        campusSsids: List<String>,
+        profile: SchoolProfile,
+    ): Boolean {
+        if (currentSsid.isNullOrBlank()) return false
+        if (campusSsids.any { it.equals(currentSsid, ignoreCase = true) }) return true
+        return profile.matchesSsid(currentSsid)
+    }
+
     /** 汇总候选校园网 SSID（当前记忆 SSID + 用户设置 SSID + 当前运营商默认 SSID + 预设各运营商 SSID） */
     private fun loadCampusSsids(context: Context): List<String> {
         val app = context.applicationContext as CampusAuthApp
         val settings = app.settingsStore.load()
         val config = app.configStore.load()
+        val profile = SchoolProfiles.byId(config.schoolId)
         val lastSsid = app.settingsStore.getLastConnectedSsid()
-        val carrierDefault = SchoolProfiles.default.defaultSsidForCarrier(config.carrier)
+        val carrierDefault = profile.defaultSsidForCarrier(config.carrier)
         return buildList {
             if (lastSsid.isNotBlank()) add(lastSsid)
             if (settings.campusSsid.isNotBlank()) add(settings.campusSsid)
             if (carrierDefault.isNotBlank()) add(carrierDefault)
-            addAll(SchoolProfiles.default.presetSsids)
+            addAll(profile.presetSsids)
         }.distinct()
     }
 
@@ -259,18 +279,19 @@ object CaptivePortalController {
     fun applyVivoPortalBlock(context: Context) {
         if (!ShizukuHelper.isVivoDevice()) return
         if (!ShizukuHelper.hasPermission()) return
+        val profile = loadActiveProfile(context)
         val candidates = loadCampusSsids(context)
-        if (candidates.isEmpty()) return
+        if (candidates.isEmpty() && profile.ssidPrefixes.isEmpty()) return
 
         val currentSsid = ShizukuHelper.getCurrentSsid()
-        val targetSsids = if (currentSsid != null && candidates.any { it.equals(currentSsid, ignoreCase = true) }) {
-            listOf(currentSsid)
+        val targets = if (isCampusSsid(currentSsid, candidates, profile)) {
+            val netId = currentSsid?.let { ShizukuHelper.findNetworkId(it) }
+            if (netId != null) listOf(netId to currentSsid) else emptyList()
         } else {
-            candidates
+            ShizukuHelper.findMatchingNetworkIds(candidates, profile.ssidPrefixes)
         }
 
-        for (ssid in targetSsids) {
-            val netId = ShizukuHelper.findNetworkId(ssid) ?: continue
+        for ((netId, ssid) in targets) {
             if (ShizukuHelper.getAutoLoginVariable(netId) == 0) continue
             val ok = ShizukuHelper.setAutoLoginVariable(netId, 0)
             MonitorState.addLog(
@@ -284,8 +305,10 @@ object CaptivePortalController {
     fun restoreVivoPortalBlock(context: Context) {
         if (!ShizukuHelper.isVivoDevice()) return
         if (!ShizukuHelper.hasPermission()) return
-        for (ssid in loadCampusSsids(context)) {
-            val netId = ShizukuHelper.findNetworkId(ssid) ?: continue
+        val profile = loadActiveProfile(context)
+        val candidates = loadCampusSsids(context)
+        val targets = ShizukuHelper.findMatchingNetworkIds(candidates, profile.ssidPrefixes)
+        for ((netId, ssid) in targets) {
             if (ShizukuHelper.getAutoLoginVariable(netId) != 0) continue
             val ok = ShizukuHelper.setAutoLoginVariable(netId, 2)
             MonitorState.addLog(

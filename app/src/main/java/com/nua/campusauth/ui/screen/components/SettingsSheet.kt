@@ -42,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.nua.campusauth.AppMeta
+import com.nua.campusauth.data.profile.AuthProtocol
+import com.nua.campusauth.data.profile.SchoolProfiles
 import com.nua.campusauth.network.UpdateCheckState
 import com.nua.campusauth.ui.theme.CampusColors
 import com.nua.campusauth.ui.theme.CampusTheme
@@ -57,6 +59,7 @@ fun SettingsSheet(
     show: Boolean,
     onDismiss: () -> Unit,
     // 高级配置
+    schoolId: String,
     campusSsid: String,
     gatewayHost: String,
     gatewayPort: String,
@@ -65,6 +68,7 @@ fun SettingsSheet(
     callback: String,
     accountPrefix: String,
     wlanAcName: String,
+    srunAcId: String,
     onCampusSsidChange: (String) -> Unit,
     onGatewayHostChange: (String) -> Unit,
     onGatewayPortChange: (String) -> Unit,
@@ -73,6 +77,8 @@ fun SettingsSheet(
     onCallbackChange: (String) -> Unit,
     onAccountPrefixChange: (String) -> Unit,
     onWlanAcNameChange: (String) -> Unit,
+    onSrunAcIdChange: (String) -> Unit,
+    onResetSchoolDefaults: () -> Unit,
     onSaveConfig: () -> Unit,
     onExportJson: () -> String,
     onImportJson: (String) -> Boolean,
@@ -148,9 +154,11 @@ fun SettingsSheet(
             DividerLine()
 
             // ---------- 高级网关配置 ----------
+            val activeProfile = SchoolProfiles.byId(schoolId)
+            val protoText = if (activeProfile.protocol == AuthProtocol.SRUN) "深澜 Srun" else "Dr.COM"
             SectionHeader("高级网关配置（多校兼容）")
             Text(
-                text = "默认已填好南京艺术学院参数",
+                text = "当前学校：${activeProfile.schoolName}（$protoText）",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.muted,
             )
@@ -165,7 +173,12 @@ fun SettingsSheet(
                 unfocusedLabelColor = colors.secondary,
                 cursorColor = colors.onBackground,
             )
-            ConfigField("校园网 SSID", campusSsid, onCampusSsidChange, fieldColors)
+            val ssidFieldLabel = if (activeProfile.ssidPrefixes.isNotEmpty()) {
+                "宿舍 / 优先校园网 SSID（已自动识别 ${activeProfile.ssidPrefixes.joinToString()}*）"
+            } else {
+                "校园网 SSID"
+            }
+            ConfigField(ssidFieldLabel, campusSsid, onCampusSsidChange, fieldColors)
             Row(modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(
                     value = gatewayHost,
@@ -186,13 +199,24 @@ fun SettingsSheet(
                 )
             }
             ConfigField("登录接口路径", loginPath, onLoginPathChange, fieldColors)
-            ConfigField("账号前缀", accountPrefix, onAccountPrefixChange, fieldColors)
-            ConfigField("JSONP 回调名", callback, onCallbackChange, fieldColors)
-            ConfigField("AC 设备名（wlan_ac_name）", wlanAcName, onWlanAcNameChange, fieldColors)
+            if (activeProfile.protocol == AuthProtocol.SRUN) {
+                ConfigField("认证区域 ac_id（留空自动探测）", srunAcId, onSrunAcIdChange, fieldColors)
+                ConfigField("回调前缀", callback, onCallbackChange, fieldColors)
+            } else {
+                ConfigField("账号前缀", accountPrefix, onAccountPrefixChange, fieldColors)
+                ConfigField("JSONP 回调名", callback, onCallbackChange, fieldColors)
+                ConfigField("AC 设备名（wlan_ac_name）", wlanAcName, onWlanAcNameChange, fieldColors)
+            }
             ConfigField("Referer", referer, onRefererChange, fieldColors)
             Spacer(modifier = Modifier.height(8.dp))
-            TextButton(onClick = onSaveConfig) {
-                Text("保存网关配置", color = colors.onBackground)
+            Row(modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = onSaveConfig) {
+                    Text("保存网关配置", color = colors.onBackground)
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                TextButton(onClick = onResetSchoolDefaults) {
+                    Text("恢复学校默认", color = colors.secondary)
+                }
             }
             Spacer(modifier = Modifier.height(4.dp))
             EntryRow(
